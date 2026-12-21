@@ -388,44 +388,42 @@ namespace backend {
         JNIEnv* java_env = NULL;
 
         jint jni_return = java_vm->GetEnv((void**)&java_env, JNI_VERSION_1_6);
-        if (jni_return == JNI_ERR)
+        if (jni_return == JNI_EDETACHED) {
+            if (java_vm->AttachCurrentThread(&java_env, NULL) != JNI_OK) return -1;
+        } else if (jni_return != JNI_OK) {
             return -1;
-
-        jni_return = java_vm->AttachCurrentThread(&java_env, NULL);
-        if (jni_return != JNI_OK)
-            return -1;
-
-        jclass native_activity_clazz = java_env->GetObjectClass(app->activity->clazz);
-        if (native_activity_clazz == NULL)
-            return -1;
-
-        jfieldID fd_field_id = java_env->GetFieldID(native_activity_clazz, "SDR_FD", "I");
-        jfieldID vid_field_id = java_env->GetFieldID(native_activity_clazz, "SDR_VID", "I");
-        jfieldID pid_field_id = java_env->GetFieldID(native_activity_clazz, "SDR_PID", "I");
-        
-        if (!vid_field_id || !vid_field_id || !pid_field_id)
-            return -1;
-
-        int fd = java_env->GetIntField(app->activity->clazz, fd_field_id);
-        vid = java_env->GetIntField(app->activity->clazz, vid_field_id);
-        pid = java_env->GetIntField(app->activity->clazz, pid_field_id);
-
-        jni_return = java_vm->DetachCurrentThread();
-        if (jni_return != JNI_OK)
-            return -1;
-
-        // If no vid/pid was given, just return successfully
-        if (allowedVidPids.empty()) {
-            return fd;
         }
 
-        // Otherwise, check that the vid/pid combo is allowed
-        for (auto const& vp : allowedVidPids) {
-            if (vp.vid != vid || vp.pid != pid) { continue; }
-            return fd;
+        jclass activityClass = java_env->GetObjectClass(app->activity->clazz);
+        if (!activityClass) return -1;
+
+        jmethodID getFd = java_env->GetMethodID(activityClass, "getUsbDeviceFD", "(II)I");
+        if (!getFd) {
+            java_env->DeleteLocalRef(activityClass);
+            return -1;
         }
 
-        return -1;
+        int fd = -1;
+        for (const auto& vp : allowedVidPids) {
+            jint candidate = java_env->CallIntMethod(app->activity->clazz, getFd,
+                static_cast<jint>(vp.vid), static_cast<jint>(vp.pid));
+            if (candidate >= 0) {
+                vid = vp.vid;
+                pid = vp.pid;
+                fd = candidate;
+                break;
+            }
+        }
+
+        if (java_env->ExceptionCheck()) {
+            java_env->ExceptionClear();
+            fd = -1;
+        }
+        java_env->DeleteLocalRef(activityClass);
+
+        // Do not detach here: this function can be called from a thread whose
+        // attachment is managed by the Android runtime.
+        return fd;
     }
 
     // Unfortunately, the native KeyEvent implementation has no getUnicodeChar() function.
