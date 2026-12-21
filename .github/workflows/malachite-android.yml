@@ -30,9 +30,16 @@ jobs:
           # The upstream kit's libusb packaging assumes all four ABIs exist.
           # This app only needs arm64-v8a, so skip copies for ABIs we intentionally
           # removed from build.sh; keep the arm64 copy intact.
-          sed -i '/^cp libs\\/x86\\/\\*/s/^/# arm64-only: /' android-sdr-kit/build.sh
-          sed -i '/^cp libs\\/x86_64\\/\\*/s/^/# arm64-only: /' android-sdr-kit/build.sh
-          sed -i '/^cp libs\\/armeabi-v7a\\/\\*/s/^/# arm64-only: /' android-sdr-kit/build.sh
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("android-sdr-kit/build.sh")
+          lines = path.read_text().splitlines()
+          skip = ("cp libs/x86/", "cp libs/x86_64/", "cp libs/armeabi-v7a/")
+          path.write_text("\\n".join(
+              ("# arm64-only: " + line) if line.lstrip().startswith(skip) else line
+              for line in lines
+          ) + "\\n")
+          PY
 
       - name: Build Android toolchain image
         working-directory: android-sdr-kit
