@@ -574,7 +574,7 @@ namespace backend {
         const std::string digits = response.substr(2, 11);
         char* end = nullptr;
         const unsigned long long value = std::strtoull(digits.c_str(), &end, 10);
-        if (!end || end == digits.c_str() || *end != '\\0' || value == 0) return false;
+        if (!end || end == digits.c_str() || *end != '\0' || value == 0) return false;
         frequencyHz = static_cast<uint64_t>(value);
         return true;
     }
