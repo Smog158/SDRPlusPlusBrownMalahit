@@ -1,0 +1,47 @@
+name: Malachite DSP3 Android build
+
+on:
+  push:
+    branches:
+      - feature/malachite-dsp3-source
+  pull_request:
+    branches:
+      - feature/malachite-dsp3-source
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Get Android SDR build kit
+        run: git clone --depth 1 https://github.com/sannysanoff/android-sdr-kit
+
+      - name: Build Android toolchain image
+        working-directory: android-sdr-kit
+        run: docker build --progress=plain -t android-sdr-kit .
+
+      - name: Build SDR++Brown APK
+        run: docker run --name sdrpp-android-build -v "$GITHUB_WORKSPACE:/root/SDRPlusPlus" android-sdr-kit /bin/bash -lc "apt-get update && apt-get install -y unzip && cd /root/SDRPlusPlus/android && gradle -PsdrKitRoot=/sdr-kit --no-daemon --stacktrace assembleDebug"
+
+      - name: Recover APK
+        if: success()
+        run: docker cp sdrpp-android-build:/root/SDRPlusPlus/android/app/build/outputs/apk/debug/app-debug.apk ./SDRPlusPlusBrown-Malachite-DSP3-debug.apk
+
+      - name: Upload APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SDRPlusPlusBrown-Malachite-DSP3-debug
+          path: SDRPlusPlusBrown-Malachite-DSP3-debug.apk
+          if-no-files-found: error
+
+      - name: Show Android build logs on failure
+        if: failure()
+        run: docker logs sdrpp-android-build || true
