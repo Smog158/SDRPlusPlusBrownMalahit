@@ -35,10 +35,10 @@ jobs:
           path = Path("android-sdr-kit/build.sh")
           lines = path.read_text().splitlines()
           skip = ("cp libs/x86/", "cp libs/x86_64/", "cp libs/armeabi-v7a/")
-          path.write_text("\\n".join(
+          path.write_text("\n".join(
               ("# arm64-only: " + line) if line.lstrip().startswith(skip) else line
               for line in lines
-          ) + "\\n")
+          ) + "\n")
           PY
 
       - name: Build Android toolchain image
