@@ -297,7 +297,7 @@ class MainActivity : NativeActivity(), SensorEventListener {
         }
     }
 
-    fun readMalachiteIq(maxShorts: Int): ShortArray {
+    fun readMalachiteIq(maxShorts: Int): ShortArray? {
         val record = malachiteIqRecord ?: return ShortArray(0)
         val count = maxShorts.coerceIn(2, 16384)
         val samples = ShortArray(count - (count % 2))
