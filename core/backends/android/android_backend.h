@@ -18,6 +18,12 @@ namespace backend {
 
     int getDeviceFD(int& vid, int& pid, const std::vector<DevVIDPID>& allowedVidPids);
 
+    // Malachite DSP3 CAT over its CDC-ACM USB interface.
+    int malachiteCatOpen(int baudRate);
+    int malachiteCatWrite(const uint8_t* data, int length);
+    int malachiteCatRead(uint8_t* data, int capacity);
+    void malachiteCatClose();
+
     std::string httpGet(const std::string& url);
 
     std::string getAudioSinkIds();
