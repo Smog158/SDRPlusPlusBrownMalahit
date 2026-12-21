@@ -304,7 +304,14 @@ class MainActivity : NativeActivity(), SensorEventListener {
                     Log.e(TAG, "Malahit IQ format mismatch: ${actual.sampleRate} Hz, ${actual.channelCount} ch, encoding ${actual.encoding}")
                     return -10
                 }
-                val routed = record.routedDevice
+                // USB audio routing can settle asynchronously after startRecording().
+                var routed = record.routedDevice
+                var routeWaitMs = 0
+                while ((routed == null || routed.id != device.id) && routeWaitMs < 1000) {
+                    Thread.sleep(20)
+                    routeWaitMs += 20
+                    routed = record.routedDevice
+                }
                 if (routed == null || routed.id != device.id) {
                     record.stop()
                     record.release()
