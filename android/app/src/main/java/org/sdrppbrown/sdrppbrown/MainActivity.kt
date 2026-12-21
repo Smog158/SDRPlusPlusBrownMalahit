@@ -66,44 +66,73 @@ class MainActivity : NativeActivity(), SensorEventListener {
     public var density: Float = 1.0f;
     var batteryManager: BatteryManager? = null;
 
+    private val usbConnections = HashMap<Pair<Int, Int>, UsbDeviceConnection>()
+    private val usbPermissionQueue = java.util.ArrayDeque<UsbDevice>()
+    private var usbPermissionReceiverRegistered = false
+    private var usbPermissionInFlight = false
+
     private val usbReceiver = object : BroadcastReceiver() {
-        var devList: HashMap<String, UsbDevice> = HashMap<String, UsbDevice>();
-        var devListRequested = 1;
-
         override fun onReceive(context: Context, intent: Intent) {
-            Log.w("SDR++", intent.action.toString())
-            if (ACTION_USB_PERMISSION == intent.action) {
-                Log.w("SDR++", "USB Permission on receive")
-                synchronized(this) {
-                    var _this = context as MainActivity;
-//                _this.SDR_device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
-                    _this.SDR_device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
-                    if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) {
-                        Log.w("SDR++", "USB Permission granted")
-                        _this.SDR_conn = _this.usbManager!!.openDevice(_this.SDR_device);
-
-                        // Save SDR info
-                        _this.SDR_VID = _this.SDR_device!!.getVendorId();
-                        _this.SDR_PID = _this.SDR_device!!.getProductId()
-                        _this.SDR_FD = _this.SDR_conn!!.getFileDescriptor();
-                    } else {
-                        Log.w("SDR++", "USB Permission non-granted")
-                    }
-
-                    // Whatever the hell this does
-                    context.unregisterReceiver(this);
-
-                    // Hide again the system bars
-                    _this.hideSystemBars();
+            if (ACTION_USB_PERMISSION != intent.action) return
+            val dev = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE) as? UsbDevice
+            synchronized(this@MainActivity) {
+                if (dev != null && intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) {
+                    rememberUsbDevice(dev)
+                    Log.w("SDR++", "USB permission granted: ${dev.vendorId}:${dev.productId}")
+                } else {
+                    Log.w("SDR++", "USB permission denied or device missing")
                 }
-
-//                devListRequested++;
-//                if (devListRequested <= devList.size) {
-//                    usbManager!!.requestPermission(devList[devListRequested-1], makePermissionIntent());
-//                }
-
+                usbPermissionInFlight = false
             }
+            requestNextUsbPermission()
+            hideSystemBars()
         }
+    }
+
+    private fun rememberUsbDevice(dev: UsbDevice) {
+        val conn = usbManager?.openDevice(dev) ?: return
+        val key = Pair(dev.vendorId, dev.productId)
+        usbConnections.remove(key)?.close()
+        usbConnections[key] = conn
+
+        // Preserve the legacy single-device fields for older source modules.
+        if (SDR_conn == null) {
+            SDR_device = dev
+            SDR_conn = conn
+            SDR_VID = dev.vendorId
+            SDR_PID = dev.productId
+            SDR_FD = conn.fileDescriptor
+        }
+    }
+
+    @Synchronized
+    private fun requestNextUsbPermission() {
+        if (usbPermissionInFlight) return
+        if (usbPermissionQueue.isEmpty()) {
+            if (usbPermissionReceiverRegistered) {
+                try { unregisterReceiver(usbReceiver) } catch (_: Exception) {}
+                usbPermissionReceiverRegistered = false
+            }
+            permissionsPassed.add(PERMISSION_REQUEST_CODE + 1)
+            if (autoPermissionProceed) proceedWithPermissions()
+            return
+        }
+
+        val dev = usbPermissionQueue.removeFirst()
+        usbPermissionInFlight = true
+        try {
+            usbManager!!.requestPermission(dev, makeUsbPermissionIntent())
+        } catch (e: Exception) {
+            Log.e("SDR++", "USB permission request failed for $dev: ${e.message}")
+            usbPermissionInFlight = false
+            requestNextUsbPermission()
+        }
+    }
+
+    // Native source modules request the descriptor for their own VID/PID.
+    @Synchronized
+    fun getUsbDeviceFD(vendorId: Int, productId: Int): Int {
+        return usbConnections[Pair(vendorId, productId)]?.fileDescriptor ?: -1
     }
 
     val REQUIRED_PERMISSIONS = arrayOf(
@@ -198,6 +227,14 @@ class MainActivity : NativeActivity(), SensorEventListener {
     override fun onDestroy() {
         super.onDestroy()
         sensorManager.unregisterListener(this)
+        if (usbPermissionReceiverRegistered) {
+            try { unregisterReceiver(usbReceiver) } catch (_: Exception) {}
+            usbPermissionReceiverRegistered = false
+        }
+        usbConnections.values.toSet().forEach { try { it.close() } catch (_: Exception) {} }
+        usbConnections.clear()
+        SDR_conn = null
+        SDR_FD = -1
     }
 
     private fun loadAllowedUsbDevices(): Set<Pair<Int, Int>> {
@@ -234,31 +271,31 @@ class MainActivity : NativeActivity(), SensorEventListener {
             ActivityCompat.requestPermissions(this, REQUIRED_PERMISSIONS, PERMISSION_REQUEST_CODE);
             return;
         }
-        if (!permissionsPassed.contains(PERMISSION_REQUEST_CODE+1)) {
-            Log.w("SDR++", "PERM: Requesting USB permissions..")
-            // USB stuff
-            usbManager = getSystemService(USB_SERVICE) as UsbManager;
+        if (!permissionsPassed.contains(PERMISSION_REQUEST_CODE + 1)) {
+            Log.w("SDR++", "PERM: Requesting USB permissions for all supported radios")
+            usbManager = getSystemService(USB_SERVICE) as UsbManager
             val allowedUsbDevices = loadAllowedUsbDevices()
+            usbPermissionQueue.clear()
 
-            // Get permission only for registered SDR USB devices
-            usbReceiver.devList = usbManager!!.deviceList;
-            Log.w("SDR++", "PERM: Dev list size: " + usbReceiver.devList.size.toString())
-
-            val permissionIntent = makeUsbPermissionIntent()
-
-            for ((name, dev) in usbReceiver.devList) {
-                Log.w("SDR++", "PERM: Dev list item: $name $dev")
-                if (!allowedUsbDevices.contains(Pair(dev.vendorId, dev.productId))) {
-                    continue
+            for (dev in usbManager!!.deviceList.values) {
+                val key = Pair(dev.vendorId, dev.productId)
+                if (!allowedUsbDevices.contains(key)) continue
+                if (usbManager!!.hasPermission(dev)) {
+                    rememberUsbDevice(dev)
+                } else {
+                    usbPermissionQueue.addLast(dev)
                 }
-                val filter = IntentFilter(ACTION_USB_PERMISSION)
-                registerReceiver(usbReceiver, filter)
-                Log.w("SDR++", "PERM: Req USB perm: $dev")
-                usbManager!!.requestPermission(dev, permissionIntent);
+            }
+
+            if (usbPermissionQueue.isNotEmpty()) {
+                if (!usbPermissionReceiverRegistered) {
+                    registerReceiver(usbReceiver, IntentFilter(ACTION_USB_PERMISSION))
+                    usbPermissionReceiverRegistered = true
+                }
+                requestNextUsbPermission()
                 return
             }
-            Log.w("SDR++", "PERM: End req all USB perm:")
-            permissionsPassed.add(PERMISSION_REQUEST_CODE+1)
+            permissionsPassed.add(PERMISSION_REQUEST_CODE + 1)
         }
 
         if (!permissionsPassed.contains(PERMISSION_REQUEST_CODE+2)) {
