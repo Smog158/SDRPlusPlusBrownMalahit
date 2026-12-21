@@ -122,15 +122,17 @@ private:
 
     static void stop(void* ctx) {
         auto* self = static_cast<MalachiteDSP3SourceModule*>(ctx);
-        if (!self->running.exchange(false)) return;
+        const bool wasRunning = self->running.exchange(false);
 
+        // Cleanup must also run when the worker has already stopped after an
+        // input error; otherwise its std::thread remains joinable and the
+        // next start or module destruction can terminate the process.
         self->stream.stopWriter();
-        // Closing AudioRecord releases a blocking read on the worker thread.
         backend::malachiteIqClose();
         if (self->workerThread.joinable()) self->workerThread.join();
         self->stream.clearWriteStop();
         backend::malachiteCatClose();
-        flog::info("Malachite DSP3 stopped");
+        if (wasRunning) flog::info("Malachite DSP3 stopped");
     }
 
     static void tune(double freq, void* ctx) {
