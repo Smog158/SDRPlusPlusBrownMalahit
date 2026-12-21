@@ -28,7 +28,17 @@ jobs:
         run: docker build --progress=plain -t android-sdr-kit .
 
       - name: Build SDR++Brown APK
-        run: docker run --name sdrpp-android-build -v "$GITHUB_WORKSPACE:/root/SDRPlusPlus" android-sdr-kit /bin/bash -lc "apt-get update && apt-get install -y unzip && cd /root/SDRPlusPlus/android && gradle -PsdrKitRoot=/sdr-kit --no-daemon --stacktrace assembleDebug"
+        run: |
+          docker run --name sdrpp-android-build -v "$GITHUB_WORKSPACE:/root/SDRPlusPlus" android-sdr-kit /bin/bash -lc '
+            set -e
+            export ANDROID_HOME=/root/Android
+            export ANDROID_SDK_ROOT=/root/Android
+            export PATH=/opt/gradle/gradle-7.3.3/bin:$PATH
+            yes | /root/Android/cmdline-tools/bin/sdkmanager --sdk_root=/root/Android --licenses >/dev/null
+            /root/Android/cmdline-tools/bin/sdkmanager --sdk_root=/root/Android               "platforms;android-33" "build-tools;30.0.3"               "ndk;25.2.9519653" "cmake;3.22.1"
+            cd /root/SDRPlusPlus/android
+            gradle -PsdrKitRoot=/sdr-kit --no-daemon --stacktrace assembleDebug
+          '
 
       - name: Recover APK
         if: success()
