@@ -21,6 +21,10 @@ import android.hardware.SensorManager
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
+import android.media.AudioDeviceInfo
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
@@ -144,6 +148,11 @@ class MainActivity : NativeActivity(), SensorEventListener {
     private var malachiteCatControlInterface: android.hardware.usb.UsbInterface? = null
     private var malachiteCatDataInterface: android.hardware.usb.UsbInterface? = null
 
+    // Malahit IQ is exposed by the receiver as a USB Audio Class input:
+    // stereo, signed 16-bit PCM, 192 kHz (DSP2/DSP3 IQ profile).
+    private var malachiteIqRecord: AudioRecord? = null
+    private var malachiteIqDevice: AudioDeviceInfo? = null
+
     @Synchronized
     fun openMalachiteCat(baudRate: Int): Int {
         if (baudRate != 19200 && baudRate != 115200) return -1
@@ -227,6 +236,84 @@ class MainActivity : NativeActivity(), SensorEventListener {
         val buffer = ByteArray(maxBytes.coerceIn(1, 4096))
         val count = conn.bulkTransfer(endpoint, buffer, buffer.size, 250)
         return if (count > 0) buffer.copyOf(count) else ByteArray(0)
+    }
+
+    @Synchronized
+    fun openMalachiteIq(sampleRate: Int): Int {
+        if (sampleRate != 192000) return -1
+        closeMalachiteIq()
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        val inputs = audioManager.getDevices(android.media.AudioManager.GET_DEVICES_INPUTS)
+        val device = inputs.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_USB_DEVICE &&
+                (it.productName?.toString()?.contains("Malahit", true) == true ||
+                 it.productName?.toString()?.contains("Malachite", true) == true ||
+                 it.productName?.toString()?.contains("MicroGenSF", true) == true)
+        } ?: inputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_USB_DEVICE }
+            ?: return -2
+
+        val minBytes = AudioRecord.getMinBufferSize(
+            sampleRate, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT
+        )
+        if (minBytes <= 0) return -3
+        val bufferBytes = maxOf(minBytes * 4, sampleRate / 5 * 4)
+        val format = AudioFormat.Builder()
+            .setSampleRate(sampleRate)
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+            .build()
+        val record = try {
+            AudioRecord.Builder()
+                .setAudioSource(MediaRecorder.AudioSource.UNPROCESSED)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufferBytes)
+                .build()
+        } catch (e: Exception) {
+            Log.e(TAG, "Malahit IQ AudioRecord creation failed", e)
+            return -4
+        }
+        if (record.state != AudioRecord.STATE_INITIALIZED) {
+            record.release()
+            return -5
+        }
+        if (!record.setPreferredDevice(device)) {
+            record.release()
+            return -6
+        }
+        return try {
+            record.startRecording()
+            if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                record.release()
+                -7
+            } else {
+                malachiteIqRecord = record
+                malachiteIqDevice = device
+                Log.i(TAG, "Malahit IQ input opened: ${device.productName}, 192 kHz stereo PCM16")
+                0
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Malahit IQ start failed", e)
+            record.release()
+            -8
+        }
+    }
+
+    @Synchronized
+    fun readMalachiteIq(maxShorts: Int): ShortArray {
+        val record = malachiteIqRecord ?: return ShortArray(0)
+        val count = maxShorts.coerceIn(2, 16384)
+        val samples = ShortArray(count - (count % 2))
+        val read = record.read(samples, 0, samples.size, AudioRecord.READ_BLOCKING)
+        return if (read > 0) samples.copyOf(read - (read % 2)) else ShortArray(0)
+    }
+
+    @Synchronized
+    fun closeMalachiteIq() {
+        val record = malachiteIqRecord ?: return
+        malachiteIqRecord = null
+        malachiteIqDevice = null
+        try { if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) record.stop() } catch (_: Exception) {}
+        try { record.release() } catch (_: Exception) {}
     }
 
     @Synchronized
@@ -331,6 +418,7 @@ class MainActivity : NativeActivity(), SensorEventListener {
     private var compass: Sensor? = null
 
     override fun onDestroy() {
+        closeMalachiteIq()
         closeMalachiteCat()
         super.onDestroy()
         sensorManager.unregisterListener(this)
