@@ -47,6 +47,7 @@ option(OPT_BUILD_PLUTOSDR_SOURCE "Build PlutoSDR Source Module (Dependencies: li
 option(OPT_BUILD_RFNM_SOURCE "Build RFNM Source Module (Dependencies: librfnm)" OFF)
 option(OPT_BUILD_RFSPACE_SOURCE "Build RFspace Source Module (no dependencies required)" ON)
 option(OPT_BUILD_RTL_SDR_SOURCE "Build RTL-SDR Source Module (Dependencies: librtlsdr)" ON)
+option(OPT_BUILD_MALACHITE_DSP3_SOURCE "Build Malachite DSP3 USB CAT/IQ source (Android)" OFF)
 option(OPT_BUILD_RTL_TCP_SOURCE "Build RTL-TCP Source Module (no dependencies required)" ON)
 option(OPT_BUILD_RX888_SOURCE "Build RX888 MkII Source Module (Dependencies: libusb)" ON)
 option(OPT_BUILD_SDRPP_SERVER_SOURCE "Build SDR++ Server Source Module (no dependencies required)" ON)
@@ -255,6 +256,10 @@ endif (OPT_BUILD_RFSPACE_SOURCE)
 if (OPT_BUILD_RTL_SDR_SOURCE)
 add_subdirectory("source_modules/rtl_sdr_source")
 endif (OPT_BUILD_RTL_SDR_SOURCE)
+
+if (ANDROID AND OPT_BUILD_MALACHITE_DSP3_SOURCE)
+add_subdirectory("source_modules/malachite_dsp3_source")
+endif ()
 
 if (OPT_BUILD_RTL_TCP_SOURCE)
 add_subdirectory("source_modules/rtl_tcp_source")
