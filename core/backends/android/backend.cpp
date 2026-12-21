@@ -388,41 +388,40 @@ namespace backend {
         JNIEnv* java_env = NULL;
 
         jint jni_return = java_vm->GetEnv((void**)&java_env, JNI_VERSION_1_6);
+        bool attachedHere = false;
         if (jni_return == JNI_EDETACHED) {
             if (java_vm->AttachCurrentThread(&java_env, NULL) != JNI_OK) return -1;
+            attachedHere = true;
         } else if (jni_return != JNI_OK) {
             return -1;
         }
 
-        jclass activityClass = java_env->GetObjectClass(app->activity->clazz);
-        if (!activityClass) return -1;
-
-        jmethodID getFd = java_env->GetMethodID(activityClass, "getUsbDeviceFD", "(II)I");
-        if (!getFd) {
-            java_env->DeleteLocalRef(activityClass);
-            return -1;
-        }
-
         int fd = -1;
-        for (const auto& vp : allowedVidPids) {
-            jint candidate = java_env->CallIntMethod(app->activity->clazz, getFd,
-                static_cast<jint>(vp.vid), static_cast<jint>(vp.pid));
-            if (candidate >= 0) {
-                vid = vp.vid;
-                pid = vp.pid;
-                fd = candidate;
-                break;
+        jclass activityClass = java_env->GetObjectClass(app->activity->clazz);
+        if (activityClass) {
+            jmethodID getFd = java_env->GetMethodID(activityClass, "getUsbDeviceFD", "(II)I");
+            if (getFd) {
+                for (const auto& vp : allowedVidPids) {
+                    jint candidate = java_env->CallIntMethod(app->activity->clazz, getFd,
+                        static_cast<jint>(vp.vid), static_cast<jint>(vp.pid));
+                    if (java_env->ExceptionCheck()) {
+                        java_env->ExceptionClear();
+                        break;
+                    }
+                    if (candidate >= 0) {
+                        vid = vp.vid;
+                        pid = vp.pid;
+                        fd = candidate;
+                        break;
+                    }
+                }
             }
+            java_env->DeleteLocalRef(activityClass);
         }
 
-        if (java_env->ExceptionCheck()) {
-            java_env->ExceptionClear();
-            fd = -1;
+        if (attachedHere) {
+            java_vm->DetachCurrentThread();
         }
-        java_env->DeleteLocalRef(activityClass);
-
-        // Do not detach here: this function can be called from a thread whose
-        // attachment is managed by the Android runtime.
         return fd;
     }
 
