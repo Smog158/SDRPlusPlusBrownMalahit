@@ -26,6 +26,8 @@
 #include <thread>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <mutex>
 
 // Credit to the ImGui android OpenGL3 example for a lot of this code!
 
@@ -531,8 +533,10 @@ namespace backend {
 
     // CAT replies are terminated by ';'. Read in bounded chunks so a
     // missing radio response cannot hang the SDR++ control thread forever.
+    static std::mutex malachiteCatMutex;
     static bool malachiteCatCommand(const char* command, std::string& response, int timeoutMs = 1500) {
         if (!command) return false;
+        std::lock_guard<std::mutex> lock(malachiteCatMutex);
         const int length = static_cast<int>(std::strlen(command));
         if (malachiteCatWrite(reinterpret_cast<const uint8_t*>(command), length) != length) return false;
 
@@ -567,9 +571,10 @@ namespace backend {
         std::string response;
         if (!malachiteCatCommand("FA;", response)) return false;
         if (response.size() != 14 || response.compare(0, 2, "FA") != 0 || response.back() != ';') return false;
+        const std::string digits = response.substr(2, 11);
         char* end = nullptr;
-        const unsigned long long value = std::strtoull(response.substr(2, 11).c_str(), &end, 10);
-        if (!end || *end != '\\0' || value == 0) return false;
+        const unsigned long long value = std::strtoull(digits.c_str(), &end, 10);
+        if (!end || end == digits.c_str() || *end != '\\0' || value == 0) return false;
         frequencyHz = static_cast<uint64_t>(value);
         return true;
     }
