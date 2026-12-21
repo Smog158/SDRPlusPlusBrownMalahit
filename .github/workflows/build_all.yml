@@ -1,7 +1,11 @@
 name: Build Binaries
 
 on:
+    # Feature-branch Android validation is handled by malachite-android.yml.
+    # Keep the full multi-platform release matrix on master and master PRs.
     push:
+        branches:
+        - master
     pull_request:
         branches:
         - master
