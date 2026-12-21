@@ -553,6 +553,10 @@ namespace backend {
         { 0x38af, 0x0001 }
     };
 
+    const std::vector<DevVIDPID> MALACHITE_VIDPIDS = {
+        { 0xffff, 0x0737 }
+    };
+
     const std::vector<DevVIDPID> RTL_SDR_VIDPIDS = {
         { 0x0bda, 0x2832 },
         { 0x0bda, 0x2838 },
