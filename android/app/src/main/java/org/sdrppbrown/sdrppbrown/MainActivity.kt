@@ -135,6 +135,111 @@ class MainActivity : NativeActivity(), SensorEventListener {
         return usbConnections[Pair(vendorId, productId)]?.fileDescriptor ?: -1
     }
 
+    // Malachite DSP3 CAT uses a CDC-ACM control interface (IF0) and
+    // a CDC data interface (IF1). Keep transfers on Android's USB host API;
+    // this avoids assuming that libusb can perform isochronous audio transfers.
+    private var malachiteCatConnection: UsbDeviceConnection? = null
+    private var malachiteCatIn: android.hardware.usb.UsbEndpoint? = null
+    private var malachiteCatOut: android.hardware.usb.UsbEndpoint? = null
+    private var malachiteCatControlInterface: android.hardware.usb.UsbInterface? = null
+    private var malachiteCatDataInterface: android.hardware.usb.UsbInterface? = null
+
+    @Synchronized
+    fun openMalachiteCat(baudRate: Int): Int {
+        if (baudRate != 19200 && baudRate != 115200) return -1
+        val conn = usbConnections[Pair(0xffff, 0x0737)] ?: return -2
+        val dev = usbManager?.deviceList?.values?.firstOrNull {
+            it.vendorId == 0xffff && it.productId == 0x0737
+        } ?: return -3
+        if (dev.interfaceCount <= 1) return -4
+
+        val control = dev.getInterface(0)
+        val data = dev.getInterface(1)
+        var claimedControl = false
+        var claimedData = false
+        try {
+            claimedControl = conn.claimInterface(control, true)
+            if (!claimedControl) return -5
+            claimedData = conn.claimInterface(data, true)
+            if (!claimedData) {
+                conn.releaseInterface(control)
+                return -6
+            }
+
+            var input: android.hardware.usb.UsbEndpoint? = null
+            var output: android.hardware.usb.UsbEndpoint? = null
+            for (i in 0 until data.endpointCount) {
+                val ep = data.getEndpoint(i)
+                if (ep.type != android.hardware.usb.UsbConstants.USB_ENDPOINT_XFER_BULK) continue
+                if (ep.direction == android.hardware.usb.UsbConstants.USB_DIR_IN) input = ep
+                if (ep.direction == android.hardware.usb.UsbConstants.USB_DIR_OUT) output = ep
+            }
+            if (input == null || output == null) {
+                conn.releaseInterface(data)
+                conn.releaseInterface(control)
+                return -7
+            }
+
+            // CDC SET_LINE_CODING: baud rate, 1 stop bit, no parity, 8 data bits.
+            val lineCoding = byteArrayOf(
+                (baudRate and 0xff).toByte(),
+                ((baudRate shr 8) and 0xff).toByte(),
+                ((baudRate shr 16) and 0xff).toByte(),
+                ((baudRate shr 24) and 0xff).toByte(),
+                0, 0, 8
+            )
+            val lineResult = conn.controlTransfer(0x21, 0x20, 0, control.id,
+                lineCoding, lineCoding.size, 1000)
+            if (lineResult != lineCoding.size) {
+                conn.releaseInterface(data)
+                conn.releaseInterface(control)
+                return -8
+            }
+            // CDC SET_CONTROL_LINE_STATE: DTR + RTS.
+            conn.controlTransfer(0x21, 0x22, 3, control.id, null, 0, 1000)
+
+            malachiteCatConnection = conn
+            malachiteCatControlInterface = control
+            malachiteCatDataInterface = data
+            malachiteCatIn = input
+            malachiteCatOut = output
+            return 0
+        } catch (e: Exception) {
+            Log.e(TAG, "Malachite CAT open failed", e)
+            if (claimedData) try { conn.releaseInterface(data) } catch (_: Exception) {}
+            if (claimedControl) try { conn.releaseInterface(control) } catch (_: Exception) {}
+            return -9
+        }
+    }
+
+    @Synchronized
+    fun writeMalachiteCat(data: ByteArray): Int {
+        val conn = malachiteCatConnection ?: return -1
+        val endpoint = malachiteCatOut ?: return -1
+        return conn.bulkTransfer(endpoint, data, data.size, 1000)
+    }
+
+    @Synchronized
+    fun readMalachiteCat(maxBytes: Int): ByteArray {
+        val conn = malachiteCatConnection ?: return ByteArray(0)
+        val endpoint = malachiteCatIn ?: return ByteArray(0)
+        val buffer = ByteArray(maxBytes.coerceIn(1, 4096))
+        val count = conn.bulkTransfer(endpoint, buffer, buffer.size, 250)
+        return if (count > 0) buffer.copyOf(count) else ByteArray(0)
+    }
+
+    @Synchronized
+    fun closeMalachiteCat() {
+        val conn = malachiteCatConnection ?: return
+        try { malachiteCatDataInterface?.let { conn.releaseInterface(it) } } catch (_: Exception) {}
+        try { malachiteCatControlInterface?.let { conn.releaseInterface(it) } } catch (_: Exception) {}
+        malachiteCatConnection = null
+        malachiteCatIn = null
+        malachiteCatOut = null
+        malachiteCatControlInterface = null
+        malachiteCatDataInterface = null
+    }
+
     val REQUIRED_PERMISSIONS = arrayOf(
         Manifest.permission.WRITE_EXTERNAL_STORAGE,
         Manifest.permission.READ_EXTERNAL_STORAGE,
