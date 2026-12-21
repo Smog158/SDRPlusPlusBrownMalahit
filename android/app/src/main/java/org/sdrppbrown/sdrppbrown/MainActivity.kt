@@ -245,16 +245,26 @@ class MainActivity : NativeActivity(), SensorEventListener {
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
         val inputs = audioManager.getDevices(android.media.AudioManager.GET_DEVICES_INPUTS)
         val device = inputs.firstOrNull {
-            it.type == AudioDeviceInfo.TYPE_USB_DEVICE &&
+            (it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET) &&
                 (it.productName?.toString()?.contains("Malahit", true) == true ||
                  it.productName?.toString()?.contains("Malachite", true) == true ||
                  it.productName?.toString()?.contains("MicroGenSF", true) == true)
         } ?: return -2
 
+        // Reject an ordinary USB microphone/headset: this input must advertise
+        // the exact stereo PCM16 / 192 kHz profile used for the DSP3 IQ stream.
+        val supportedRates = device.sampleRates
+        if (!supportedRates.isNullOrEmpty() && sampleRate !in supportedRates) return -3
+        val supportedChannels = device.channelCounts
+        if (!supportedChannels.isNullOrEmpty() && 2 !in supportedChannels) return -4
+        val supportedEncodings = device.encodings
+        if (!supportedEncodings.isNullOrEmpty() &&
+            AudioFormat.ENCODING_PCM_16BIT !in supportedEncodings) return -5
+
         val minBytes = AudioRecord.getMinBufferSize(
             sampleRate, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT
         )
-        if (minBytes <= 0) return -3
+        if (minBytes <= 0) return -6
         val bufferBytes = maxOf(minBytes * 4, sampleRate / 5 * 4)
         val format = AudioFormat.Builder()
             .setSampleRate(sampleRate)
@@ -273,27 +283,43 @@ class MainActivity : NativeActivity(), SensorEventListener {
         }
         if (record.state != AudioRecord.STATE_INITIALIZED) {
             record.release()
-            return -5
+            return -7
         }
         if (!record.setPreferredDevice(device)) {
             record.release()
-            return -6
+            return -8
         }
         return try {
             record.startRecording()
             if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                 record.release()
-                -7
+                -9
             } else {
+                val actual = record.format
+                if (actual.sampleRate != sampleRate ||
+                    actual.channelCount != 2 ||
+                    actual.encoding != AudioFormat.ENCODING_PCM_16BIT) {
+                    record.stop()
+                    record.release()
+                    Log.e(TAG, "Malahit IQ format mismatch: ${actual.sampleRate} Hz, ${actual.channelCount} ch, encoding ${actual.encoding}")
+                    return -10
+                }
+                val routed = record.routedDevice
+                if (routed == null || routed.id != device.id) {
+                    record.stop()
+                    record.release()
+                    Log.e(TAG, "Malahit IQ USB route was not selected; requested ${device.productName}, routed ${routed?.productName}")
+                    return -11
+                }
                 malachiteIqRecord = record
                 malachiteIqDevice = device
-                Log.i(TAG, "Malahit IQ input opened: ${device.productName}, 192 kHz stereo PCM16")
+                Log.i(TAG, "Malahit IQ input opened: ${device.productName}, routed USB, 192 kHz stereo PCM16")
                 0
             }
         } catch (e: Exception) {
             Log.e(TAG, "Malahit IQ start failed", e)
-            record.release()
-            -8
+            try { record.release() } catch (_: Exception) {}
+            -12
         }
     }
 
