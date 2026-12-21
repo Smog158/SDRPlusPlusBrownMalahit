@@ -26,6 +26,9 @@ namespace backend {
     bool malachiteCatGetId(std::string& id);
     bool malachiteCatGetFrequency(uint64_t& frequencyHz);
     bool malachiteCatSetFrequency(uint64_t frequencyHz);
+    int malachiteIqOpen(int sampleRate);
+    int malachiteIqRead(int16_t* interleavedIq, int maxShorts);
+    void malachiteIqClose();
 
     std::string httpGet(const std::string& url);
 
