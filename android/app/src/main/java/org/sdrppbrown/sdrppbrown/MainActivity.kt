@@ -297,7 +297,6 @@ class MainActivity : NativeActivity(), SensorEventListener {
         }
     }
 
-    @Synchronized
     fun readMalachiteIq(maxShorts: Int): ShortArray {
         val record = malachiteIqRecord ?: return ShortArray(0)
         val count = maxShorts.coerceIn(2, 16384)
@@ -306,7 +305,6 @@ class MainActivity : NativeActivity(), SensorEventListener {
         return if (read > 0) samples.copyOf(read - (read % 2)) else ShortArray(0)
     }
 
-    @Synchronized
     fun closeMalachiteIq() {
         val record = malachiteIqRecord ?: return
         malachiteIqRecord = null
