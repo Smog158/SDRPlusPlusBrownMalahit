@@ -302,7 +302,11 @@ class MainActivity : NativeActivity(), SensorEventListener {
         val count = maxShorts.coerceIn(2, 16384)
         val samples = ShortArray(count - (count % 2))
         val read = record.read(samples, 0, samples.size, AudioRecord.READ_BLOCKING)
-        return if (read > 0) samples.copyOf(read - (read % 2)) else ShortArray(0)
+        return when {
+            read > 0 -> samples.copyOf(read - (read % 2))
+            read == 0 -> ShortArray(0)
+            else -> null
+        }
     }
 
     fun closeMalachiteIq() {
