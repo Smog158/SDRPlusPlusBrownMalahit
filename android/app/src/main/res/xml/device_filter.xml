@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <usb-device vendor-id="65535" product-id="1847" /> <!-- Malachite Team DSP3 (0xffff:0x0737) -->
     <usb-device vendor-id="7504" product-id="24737" /> <!-- Airspy / HydraSDR (0x1d50:0x60a1) -->
     <usb-device vendor-id="1003" product-id="32780" /> <!-- Airspy HF+ (0x03EB:0x800C) -->
     <usb-device vendor-id="7504" product-id="24651" /> <!-- HackRF Jawbreaker (0x1d50:0x604b) -->
