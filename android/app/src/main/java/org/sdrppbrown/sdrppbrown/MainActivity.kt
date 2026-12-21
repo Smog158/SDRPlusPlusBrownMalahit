@@ -147,6 +147,7 @@ class MainActivity : NativeActivity(), SensorEventListener {
     @Synchronized
     fun openMalachiteCat(baudRate: Int): Int {
         if (baudRate != 19200 && baudRate != 115200) return -1
+        if (malachiteCatConnection != null) closeMalachiteCat()
         val conn = usbConnections[Pair(0xffff, 0x0737)] ?: return -2
         val dev = usbManager?.deviceList?.values?.firstOrNull {
             it.vendorId == 0xffff && it.productId == 0x0737
@@ -330,6 +331,7 @@ class MainActivity : NativeActivity(), SensorEventListener {
     private var compass: Sensor? = null
 
     override fun onDestroy() {
+        closeMalachiteCat()
         super.onDestroy()
         sensorManager.unregisterListener(this)
         if (usbPermissionReceiverRegistered) {
