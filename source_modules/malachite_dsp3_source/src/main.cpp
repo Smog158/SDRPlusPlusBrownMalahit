@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <thread>
 #include <string>
+#include <utility>
 
 SDRPP_MOD_INFO{
     /* Name:            */ "malachite_dsp3_source",
@@ -166,6 +167,8 @@ private:
             if (!stream.swap(samples)) break;
         }
         running.store(false);
+        // Wake the DSP consumer if the USB audio endpoint fails or disconnects.
+        stream.stopWriter();
     }
 
     std::string name;
