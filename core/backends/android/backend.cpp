@@ -425,6 +425,106 @@ namespace backend {
         return fd;
     }
 
+    // JNI bridge to the Android CDC-ACM CAT transport implemented by MainActivity.
+    static JNIEnv* attachJavaThread(JavaVM* vm, bool& attachedHere) {
+        JNIEnv* env = nullptr;
+        jint status = vm->GetEnv((void**)&env, JNI_VERSION_1_6);
+        attachedHere = false;
+        if (status == JNI_EDETACHED) {
+            if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return nullptr;
+            attachedHere = true;
+        } else if (status != JNI_OK) {
+            return nullptr;
+        }
+        return env;
+    }
+
+    int malachiteCatOpen(int baudRate) {
+        JavaVM* vm = app->activity->vm;
+        bool attached = false;
+        JNIEnv* env = attachJavaThread(vm, attached);
+        if (!env) return -1;
+        int result = -1;
+        jclass cls = env->GetObjectClass(app->activity->clazz);
+        if (cls) {
+            jmethodID method = env->GetMethodID(cls, "openMalachiteCat", "(I)I");
+            if (method) result = env->CallIntMethod(app->activity->clazz, method, baudRate);
+            if (env->ExceptionCheck()) { env->ExceptionClear(); result = -1; }
+            env->DeleteLocalRef(cls);
+        }
+        if (attached) vm->DetachCurrentThread();
+        return result;
+    }
+
+    int malachiteCatWrite(const uint8_t* data, int length) {
+        if (!data || length <= 0 || length > 4096) return -1;
+        JavaVM* vm = app->activity->vm;
+        bool attached = false;
+        JNIEnv* env = attachJavaThread(vm, attached);
+        if (!env) return -1;
+        int result = -1;
+        jclass cls = env->GetObjectClass(app->activity->clazz);
+        if (cls) {
+            jmethodID method = env->GetMethodID(cls, "writeMalachiteCat", "([B)I");
+            if (method) {
+                jbyteArray bytes = env->NewByteArray(length);
+                if (bytes) {
+                    env->SetByteArrayRegion(bytes, 0, length, reinterpret_cast<const jbyte*>(data));
+                    result = env->CallIntMethod(app->activity->clazz, method, bytes);
+                    env->DeleteLocalRef(bytes);
+                }
+            }
+            if (env->ExceptionCheck()) { env->ExceptionClear(); result = -1; }
+            env->DeleteLocalRef(cls);
+        }
+        if (attached) vm->DetachCurrentThread();
+        return result;
+    }
+
+    int malachiteCatRead(uint8_t* data, int capacity) {
+        if (!data || capacity <= 0 || capacity > 4096) return -1;
+        JavaVM* vm = app->activity->vm;
+        bool attached = false;
+        JNIEnv* env = attachJavaThread(vm, attached);
+        if (!env) return -1;
+        int result = -1;
+        jclass cls = env->GetObjectClass(app->activity->clazz);
+        if (cls) {
+            jmethodID method = env->GetMethodID(cls, "readMalachiteCat", "(I)[B");
+            if (method) {
+                auto bytes = static_cast<jbyteArray>(env->CallObjectMethod(app->activity->clazz, method, capacity));
+                if (bytes) {
+                    jsize count = env->GetArrayLength(bytes);
+                    if (count > capacity) count = capacity;
+                    if (count > 0) env->GetByteArrayRegion(bytes, 0, count, reinterpret_cast<jbyte*>(data));
+                    result = static_cast<int>(count);
+                    env->DeleteLocalRef(bytes);
+                } else {
+                    result = 0;
+                }
+            }
+            if (env->ExceptionCheck()) { env->ExceptionClear(); result = -1; }
+            env->DeleteLocalRef(cls);
+        }
+        if (attached) vm->DetachCurrentThread();
+        return result;
+    }
+
+    void malachiteCatClose() {
+        JavaVM* vm = app->activity->vm;
+        bool attached = false;
+        JNIEnv* env = attachJavaThread(vm, attached);
+        if (!env) return;
+        jclass cls = env->GetObjectClass(app->activity->clazz);
+        if (cls) {
+            jmethodID method = env->GetMethodID(cls, "closeMalachiteCat", "()V");
+            if (method) env->CallVoidMethod(app->activity->clazz, method);
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            env->DeleteLocalRef(cls);
+        }
+        if (attached) vm->DetachCurrentThread();
+    }
+
     // Unfortunately, the native KeyEvent implementation has no getUnicodeChar() function.
     // Therefore, we implement the processing of KeyEvents in MainActivity.kt and poll
     // the resulting Unicode characters here via JNI and send them to Dear ImGui.
