@@ -249,8 +249,7 @@ class MainActivity : NativeActivity(), SensorEventListener {
                 (it.productName?.toString()?.contains("Malahit", true) == true ||
                  it.productName?.toString()?.contains("Malachite", true) == true ||
                  it.productName?.toString()?.contains("MicroGenSF", true) == true)
-        } ?: inputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_USB_DEVICE }
-            ?: return -2
+        } ?: return -2
 
         val minBytes = AudioRecord.getMinBufferSize(
             sampleRate, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT
