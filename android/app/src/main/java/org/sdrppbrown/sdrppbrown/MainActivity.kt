@@ -524,7 +524,13 @@ class MainActivity : NativeActivity(), SensorEventListener {
 
             if (usbPermissionQueue.isNotEmpty()) {
                 if (!usbPermissionReceiverRegistered) {
-                    registerReceiver(usbReceiver, IntentFilter(ACTION_USB_PERMISSION))
+                    val permissionFilter = IntentFilter(ACTION_USB_PERMISSION)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        registerReceiver(usbReceiver, permissionFilter, Context.RECEIVER_NOT_EXPORTED)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        registerReceiver(usbReceiver, permissionFilter)
+                    }
                     usbPermissionReceiverRegistered = true
                 }
                 requestNextUsbPermission()
@@ -725,7 +731,7 @@ class MainActivity : NativeActivity(), SensorEventListener {
         return PendingIntent.getBroadcast(
             this@MainActivity,
             PERMISSION_REQUEST_CODE + 1,
-            Intent(ACTION_USB_PERMISSION),
+            Intent(ACTION_USB_PERMISSION).setPackage(packageName),
             flags
         )
     }
