@@ -590,6 +590,65 @@ namespace backend {
         return malachiteCatGetFrequency(confirmed) && confirmed == frequencyHz;
     }
 
+    int malachiteIqOpen(int sampleRate) {
+        JavaVM* vm = app->activity->vm;
+        bool attached = false;
+        JNIEnv* env = attachJavaThread(vm, attached);
+        if (!env) return -1;
+        int result = -1;
+        jclass cls = env->GetObjectClass(app->activity->clazz);
+        if (cls) {
+            jmethodID method = env->GetMethodID(cls, "openMalachiteIq", "(I)I");
+            if (method) result = env->CallIntMethod(app->activity->clazz, method, sampleRate);
+            if (env->ExceptionCheck()) { env->ExceptionClear(); result = -1; }
+            env->DeleteLocalRef(cls);
+        }
+        if (attached) vm->DetachCurrentThread();
+        return result;
+    }
+
+    int malachiteIqRead(int16_t* samples, int maxShorts) {
+        if (!samples || maxShorts < 2 || maxShorts > 16384) return -1;
+        JavaVM* vm = app->activity->vm;
+        bool attached = false;
+        JNIEnv* env = attachJavaThread(vm, attached);
+        if (!env) return -1;
+        int result = -1;
+        jclass cls = env->GetObjectClass(app->activity->clazz);
+        if (cls) {
+            jmethodID method = env->GetMethodID(cls, "readMalachiteIq", "(I)[S");
+            if (method) {
+                auto array = static_cast<jshortArray>(env->CallObjectMethod(app->activity->clazz, method, maxShorts));
+                if (array) {
+                    jsize count = env->GetArrayLength(array);
+                    if (count > maxShorts) count = maxShorts;
+                    if (count > 0) env->GetShortArrayRegion(array, 0, count, reinterpret_cast<jshort*>(samples));
+                    result = static_cast<int>(count);
+                    env->DeleteLocalRef(array);
+                } else result = 0;
+            }
+            if (env->ExceptionCheck()) { env->ExceptionClear(); result = -1; }
+            env->DeleteLocalRef(cls);
+        }
+        if (attached) vm->DetachCurrentThread();
+        return result;
+    }
+
+    void malachiteIqClose() {
+        JavaVM* vm = app->activity->vm;
+        bool attached = false;
+        JNIEnv* env = attachJavaThread(vm, attached);
+        if (!env) return;
+        jclass cls = env->GetObjectClass(app->activity->clazz);
+        if (cls) {
+            jmethodID method = env->GetMethodID(cls, "closeMalachiteIq", "()V");
+            if (method) env->CallVoidMethod(app->activity->clazz, method);
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            env->DeleteLocalRef(cls);
+        }
+        if (attached) vm->DetachCurrentThread();
+    }
+
     // Unfortunately, the native KeyEvent implementation has no getUnicodeChar() function.
     // Therefore, we implement the processing of KeyEvents in MainActivity.kt and poll
     // the resulting Unicode characters here via JNI and send them to Dear ImGui.
