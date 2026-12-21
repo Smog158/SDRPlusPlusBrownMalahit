@@ -554,6 +554,10 @@ namespace backend {
                     return true;
                 }
                 if (response.size() > 1024) return false;
+            } else {
+                // UsbDeviceConnection bulkTransfer may return immediately on
+                // timeout; back off instead of busy-spinning for 1.5 seconds.
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
             }
         }
         return false;
