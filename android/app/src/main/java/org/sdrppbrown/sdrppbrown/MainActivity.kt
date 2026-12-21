@@ -489,16 +489,21 @@ class MainActivity : NativeActivity(), SensorEventListener {
 
     fun proceedWithPermissions() {
         Log.w("SDR++", "PERM: Proceed with permissions...")
-        if (REQUIRED_PERMISSIONS.all {
+        val runtimePermissionsGranted = REQUIRED_PERMISSIONS.all {
             ContextCompat.checkSelfPermission(baseContext, it) == PackageManager.PERMISSION_GRANTED
-        }) {
-            Log.w("SDR++", "PERM: All REQUIRED_PERMISSIONS passed..")
-            this.permissionsPassed.add(PERMISSION_REQUEST_CODE);
         }
-        if (permissionsPassed.contains(PERMISSION_REQUEST_CODE)) {
-            Log.w("SDR++", "PERM: Requesting REQUIRED_PERMISSIONS..")
-            ActivityCompat.requestPermissions(this, REQUIRED_PERMISSIONS, PERMISSION_REQUEST_CODE);
-            return;
+        if (runtimePermissionsGranted) {
+            Log.w("SDR++", "PERM: All REQUIRED_PERMISSIONS granted")
+            permissionsPassed.add(PERMISSION_REQUEST_CODE)
+        } else if (!permissionsPassed.contains(PERMISSION_REQUEST_CODE)) {
+            // Ask once. The callback records the result and continues startup;
+            // do not loop forever when Android denies a protected/legacy permission.
+            Log.w("SDR++", "PERM: Requesting runtime permissions")
+            permissionsPassed.add(PERMISSION_REQUEST_CODE)
+            ActivityCompat.requestPermissions(this, REQUIRED_PERMISSIONS, PERMISSION_REQUEST_CODE)
+            return
+        } else {
+            Log.e("SDR++", "PERM: One or more runtime permissions remain denied")
         }
         if (!permissionsPassed.contains(PERMISSION_REQUEST_CODE + 1)) {
             Log.w("SDR++", "PERM: Requesting USB permissions for all supported radios")
