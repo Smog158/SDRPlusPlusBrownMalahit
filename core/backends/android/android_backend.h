@@ -23,6 +23,9 @@ namespace backend {
     int malachiteCatWrite(const uint8_t* data, int length);
     int malachiteCatRead(uint8_t* data, int capacity);
     void malachiteCatClose();
+    bool malachiteCatGetId(std::string& id);
+    bool malachiteCatGetFrequency(uint64_t& frequencyHz);
+    bool malachiteCatSetFrequency(uint64_t frequencyHz);
 
     std::string httpGet(const std::string& url);
 
