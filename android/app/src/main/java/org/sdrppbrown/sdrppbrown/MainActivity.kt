@@ -205,8 +205,9 @@ class MainActivity : NativeActivity(), SensorEventListener {
                 conn.releaseInterface(control)
                 return -8
             }
-            // CDC SET_CONTROL_LINE_STATE: DTR + RTS.
-            conn.controlTransfer(0x21, 0x22, 3, control.id, null, 0, 1000)
+            // CDC SET_CONTROL_LINE_STATE: DTR + RTS. Some firmware revisions
+            // acknowledge this request with zero bytes; negative means failure.
+            val ignored = conn.controlTransfer(0x21, 0x22, 3, control.id, null, 0, 1000)
 
             malachiteCatConnection = conn
             malachiteCatControlInterface = control
