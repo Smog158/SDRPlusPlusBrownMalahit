@@ -720,22 +720,14 @@ class MainActivity : NativeActivity(), SensorEventListener {
         return response
     }
 
-    private fun makeUsbPermissionIntent(): PendingIntent? {
-        try {
-            return PendingIntent.getBroadcast(
-                this@MainActivity,
-                PERMISSION_REQUEST_CODE+1,
-                Intent(ACTION_USB_PERMISSION),
-                0
-            )
-        } catch (e: Exception) {
-            return PendingIntent.getBroadcast(
-                this@MainActivity,
-                PERMISSION_REQUEST_CODE+1,
-                Intent(ACTION_USB_PERMISSION),
-                FLAG_MUTABLE
-            )
-        }
+    private fun makeUsbPermissionIntent(): PendingIntent {
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) FLAG_MUTABLE else 0
+        return PendingIntent.getBroadcast(
+            this@MainActivity,
+            PERMISSION_REQUEST_CODE + 1,
+            Intent(ACTION_USB_PERMISSION),
+            flags
+        )
     }
 
     fun getThisCacheDir(): String {
