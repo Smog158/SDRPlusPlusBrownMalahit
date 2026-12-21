@@ -83,6 +83,16 @@ private:
         auto* self = static_cast<MalachiteDSP3SourceModule*>(ctx);
         if (self->running.load()) return;
 
+        // A previous USB/audio failure may have ended the worker without a
+        // GUI stop event. Reap that thread before assigning a new std::thread.
+        if (self->workerThread.joinable()) {
+            self->stream.stopWriter();
+            backend::malachiteIqClose();
+            self->workerThread.join();
+            self->stream.clearWriteStop();
+            backend::malachiteCatClose();
+        }
+
         const int baud = self->baudIndex == 0 ? 19200 : 115200;
         int result = backend::malachiteCatOpen(baud);
         if (result != 0) {
