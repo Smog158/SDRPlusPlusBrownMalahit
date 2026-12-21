@@ -27,7 +27,12 @@ jobs:
           # CI time and does not produce installable code for the target phone.
           sed -i -E '/^build_[[:alnum:]_]+ (.* )?(x86|x86_64|armeabi-v7a)$/d' android-sdr-kit/build.sh
           # Keep libusb's NDK build on the same single ABI.
-          sed -i '/^mv libusb-1.0.25 libusb$/a sed -i "s/^APP_ABI.*/APP_ABI := arm64-v8a/" libusb/android/jni/Application.mk' android-sdr-kit/build.sh
+          # The upstream kit's libusb packaging assumes all four ABIs exist.
+          # This app only needs arm64-v8a, so skip copies for ABIs we intentionally
+          # removed from build.sh; keep the arm64 copy intact.
+          sed -i '/^cp libs\\/x86\\/\\*/s/^/# arm64-only: /' android-sdr-kit/build.sh
+          sed -i '/^cp libs\\/x86_64\\/\\*/s/^/# arm64-only: /' android-sdr-kit/build.sh
+          sed -i '/^cp libs\\/armeabi-v7a\\/\\*/s/^/# arm64-only: /' android-sdr-kit/build.sh
 
       - name: Build Android toolchain image
         working-directory: android-sdr-kit
