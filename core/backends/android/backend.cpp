@@ -625,7 +625,7 @@ namespace backend {
                     if (count > 0) env->GetShortArrayRegion(array, 0, count, reinterpret_cast<jshort*>(samples));
                     result = static_cast<int>(count);
                     env->DeleteLocalRef(array);
-                } else result = 0;
+                } else result = -1;
             }
             if (env->ExceptionCheck()) { env->ExceptionClear(); result = -1; }
             env->DeleteLocalRef(cls);
