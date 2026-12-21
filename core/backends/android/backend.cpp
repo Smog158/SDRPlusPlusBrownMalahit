@@ -22,6 +22,10 @@
 #include <implot/implot.h>
 #include <gui/menus/display.h>
 #include <utils/usleep.h>
+#include <chrono>
+#include <thread>
+#include <cstdio>
+#include <cstdlib>
 
 // Credit to the ImGui android OpenGL3 example for a lot of this code!
 
@@ -523,6 +527,62 @@ namespace backend {
             env->DeleteLocalRef(cls);
         }
         if (attached) vm->DetachCurrentThread();
+    }
+
+    // CAT replies are terminated by ';'. Read in bounded chunks so a
+    // missing radio response cannot hang the SDR++ control thread forever.
+    static bool malachiteCatCommand(const char* command, std::string& response, int timeoutMs = 1500) {
+        if (!command) return false;
+        const int length = static_cast<int>(std::strlen(command));
+        if (malachiteCatWrite(reinterpret_cast<const uint8_t*>(command), length) != length) return false;
+
+        response.clear();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        uint8_t buffer[128];
+        while (std::chrono::steady_clock::now() < deadline) {
+            const int count = malachiteCatRead(buffer, sizeof(buffer));
+            if (count < 0) return false;
+            if (count > 0) {
+                response.append(reinterpret_cast<const char*>(buffer), count);
+                const auto end = response.find(';');
+                if (end != std::string::npos) {
+                    response.resize(end + 1);
+                    return true;
+                }
+                if (response.size() > 1024) return false;
+            }
+        }
+        return false;
+    }
+
+    bool malachiteCatGetId(std::string& id) {
+        std::string response;
+        if (!malachiteCatCommand("ID;", response)) return false;
+        if (response.rfind("ID", 0) != 0) return false;
+        id = response.substr(0, response.size() - 1);
+        return true;
+    }
+
+    bool malachiteCatGetFrequency(uint64_t& frequencyHz) {
+        std::string response;
+        if (!malachiteCatCommand("FA;", response)) return false;
+        if (response.size() != 14 || response.compare(0, 2, "FA") != 0 || response.back() != ';') return false;
+        char* end = nullptr;
+        const unsigned long long value = std::strtoull(response.substr(2, 11).c_str(), &end, 10);
+        if (!end || *end != '\\0' || value == 0) return false;
+        frequencyHz = static_cast<uint64_t>(value);
+        return true;
+    }
+
+    bool malachiteCatSetFrequency(uint64_t frequencyHz) {
+        if (frequencyHz == 0 || frequencyHz > 99999999999ULL) return false;
+        char command[16];
+        std::snprintf(command, sizeof(command), "FA%011llu;", static_cast<unsigned long long>(frequencyHz));
+        std::string response;
+        if (!malachiteCatCommand(command, response)) return false;
+        if (response != command) return false;
+        uint64_t confirmed = 0;
+        return malachiteCatGetFrequency(confirmed) && confirmed == frequencyHz;
     }
 
     // Unfortunately, the native KeyEvent implementation has no getUnicodeChar() function.
