@@ -857,6 +857,14 @@ int sdrpp_main(int argc, char* argv[]) {
     }
 #endif
 
+#ifdef __ANDROID__
+    // Existing installs keep moduleInstances in config.json; add Malachite there too.
+    if (!core::configManager.conf["moduleInstances"].contains("Malachite DSP3 Source")) {
+        core::configManager.conf["moduleInstances"]["Malachite DSP3 Source"]["module"] = "malachite_dsp3_source";
+        core::configManager.conf["moduleInstances"]["Malachite DSP3 Source"]["enabled"] = true;
+    }
+#endif
+
     // Update to new module representation in config if needed
     for (auto [_name, inst] : core::configManager.conf["moduleInstances"].items()) {
         if (!inst.is_string()) { continue; }
