@@ -255,11 +255,11 @@ class MainActivity : NativeActivity(), SensorEventListener {
         // Reject an ordinary USB microphone/headset: this input must advertise
         // the exact stereo PCM16 / 192 kHz profile used for the DSP3 IQ stream.
         val supportedRates = device.sampleRates
-        if (!supportedRates.isNullOrEmpty() && sampleRate !in supportedRates) return -3
+        if (supportedRates.isNotEmpty() && sampleRate !in supportedRates) return -3
         val supportedChannels = device.channelCounts
-        if (!supportedChannels.isNullOrEmpty() && 2 !in supportedChannels) return -4
+        if (supportedChannels.isNotEmpty() && 2 !in supportedChannels) return -4
         val supportedEncodings = device.encodings
-        if (!supportedEncodings.isNullOrEmpty() &&
+        if (supportedEncodings.isNotEmpty() &&
             AudioFormat.ENCODING_PCM_16BIT !in supportedEncodings) return -5
 
         val minBytes = AudioRecord.getMinBufferSize(
