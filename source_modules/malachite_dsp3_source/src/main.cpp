@@ -81,10 +81,9 @@ private:
 
     static void start(void* ctx) {
         auto* self = static_cast<MalachiteDSP3SourceModule*>(ctx);
-        if (self->running.load()) return;
+        if (self->running.exchange(true)) return;
 
-        // A previous USB/audio failure may have ended the worker without a
-        // GUI stop event. Reap that thread before assigning a new std::thread.
+        // Never open USB/CAT or AudioRecord on SDR++'s GUI thread.
         if (self->workerThread.joinable()) {
             self->stream.stopWriter();
             backend::malachiteIqClose();
@@ -92,43 +91,8 @@ private:
             self->stream.clearWriteStop();
             backend::malachiteCatClose();
         }
-
-        const int baud = self->baudIndex == 0 ? 19200 : 115200;
-        int result = backend::malachiteCatOpen(baud);
-        if (result != 0) {
-            flog::error("Malachite DSP3: CAT open failed ({0})", result);
-            backend::malachiteCatClose();
-            return;
-        }
-
-        std::string radioId;
-        if (!backend::malachiteCatGetId(radioId)) {
-            flog::error("Malachite DSP3: CAT ID query failed; check USB CAT interface and baud rate");
-            backend::malachiteCatClose();
-            return;
-        }
-
-        uint64_t radioFrequency = 0;
-        if (!backend::malachiteCatGetFrequency(radioFrequency)) {
-            flog::error("Malachite DSP3: CAT frequency query failed");
-            backend::malachiteCatClose();
-            return;
-        }
-
-        result = backend::malachiteIqOpen(IQ_SAMPLE_RATE);
-        if (result != 0) {
-            flog::error("Malachite DSP3: IQ audio input open failed ({0}); CAT is available but IQ is not", result);
-            backend::malachiteCatClose();
-            return;
-        }
-
-        self->frequency = static_cast<double>(radioFrequency);
         self->stream.clearWriteStop();
-        self->running.store(true);
         self->workerThread = std::thread(&MalachiteDSP3SourceModule::worker, self);
-        core::setInputSampleRate(IQ_SAMPLE_RATE, IQ_SAMPLE_RATE);
-        flog::info("Malachite DSP3 connected: {0}, {1} Hz, CAT {2} baud, IQ {3} samples/s",
-                   radioId, radioFrequency, baud, IQ_SAMPLE_RATE);
     }
 
     static void stop(void* ctx) {
@@ -159,6 +123,44 @@ private:
     }
 
     void worker() {
+        const int baud = baudIndex == 0 ? 19200 : 115200;
+        int result = backend::malachiteCatOpen(baud);
+        if (result != 0) {
+            flog::error("Malachite DSP3: CAT open failed ({0})", result);
+            running.store(false);
+            backend::malachiteCatClose();
+            return;
+        }
+
+        std::string radioId;
+        if (!backend::malachiteCatGetId(radioId)) {
+            flog::error("Malachite DSP3: CAT ID query failed; check USB permission and baud rate");
+            running.store(false);
+            backend::malachiteCatClose();
+            return;
+        }
+
+        uint64_t radioFrequency = 0;
+        if (!backend::malachiteCatGetFrequency(radioFrequency)) {
+            flog::error("Malachite DSP3: CAT frequency query failed");
+            running.store(false);
+            backend::malachiteCatClose();
+            return;
+        }
+
+        result = backend::malachiteIqOpen(IQ_SAMPLE_RATE);
+        if (result != 0) {
+            flog::error("Malachite DSP3: IQ input open failed ({0}); verify USB Audio profile", result);
+            running.store(false);
+            backend::malachiteCatClose();
+            return;
+        }
+
+        frequency = static_cast<double>(radioFrequency);
+        core::setInputSampleRate(IQ_SAMPLE_RATE, IQ_SAMPLE_RATE);
+        flog::info("Malachite DSP3 connected: {0}, {1} Hz, CAT {2} baud, IQ {3} samples/s",
+                   radioId, radioFrequency, baud, IQ_SAMPLE_RATE);
+
         int16_t iq[IQ_READ_SHORTS];
         while (running.load()) {
             const int shortsRead = backend::malachiteIqRead(iq, IQ_READ_SHORTS);
