@@ -672,6 +672,8 @@ int sdrpp_main(int argc, char* argv[]) {
     defConfig["moduleInstances"]["KiwiSDR Source"]["enabled"] = true;
     defConfig["moduleInstances"]["PlutoSDR Source"]["module"] = "plutosdr_source";
     defConfig["moduleInstances"]["PlutoSDR Source"]["enabled"] = true;
+    defConfig["moduleInstances"]["Malachite DSP3 Source"]["module"] = "malachite_dsp3_source";
+    defConfig["moduleInstances"]["Malachite DSP3 Source"]["enabled"] = true;
     defConfig["moduleInstances"]["HL2 Source"]["module"] = "hl2_source";
     defConfig["moduleInstances"]["HL2 Source"]["enabled"] = true;
     defConfig["moduleInstances"]["KiwiSDR Source"]["module"] = "kiwisdr_source";
@@ -806,6 +808,7 @@ int sdrpp_main(int argc, char* argv[]) {
     core::configManager.conf["modules"][modCount++] = "sdrpp_server_source.so";
     core::configManager.conf["modules"][modCount++] = "spyserver_source.so";
     core::configManager.conf["modules"][modCount++] = "kiwisdr_source.so";
+    core::configManager.conf["modules"][modCount++] = "malachite_dsp3_source.so";
 
     core::configManager.conf["modules"][modCount++] = "network_sink.so";
     core::configManager.conf["modules"][modCount++] = "audio_sink.so";
