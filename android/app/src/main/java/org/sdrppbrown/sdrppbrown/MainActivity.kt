@@ -144,118 +144,296 @@ class MainActivity : NativeActivity(), SensorEventListener {
     fun getMalachiteUsbDiagnostics(): String {
         val out = StringBuilder()
         val manager = (getSystemService(USB_SERVICE) as? UsbManager)
-            ?: return "USB manager unavailable"
+            ?: return "USB MANAGER: unavailable"
         usbManager = manager
         val devices = manager.deviceList.values
-        out.append("USB HOST devices: ").append(devices.size).append('\n')
+        out.append("MALACHITE DSP3 FULL DIAGNOSTIC\\n")
+        out.append("USB HOST devices: ").append(devices.size).append('\\n')
         val dev = devices.firstOrNull { it.vendorId == 0xffff && it.productId == 0x0737 }
         if (dev == null) {
-            out.append("DSP3 FFFF:0737 NOT FOUND\n")
-        } else {
-            out.append("DSP3: ").append(dev.deviceName).append(" VID:PID=")
-                .append("%04X:%04X".format(dev.vendorId, dev.productId))
-                .append(" product=").append(dev.productName)
-                .append(" manufacturer=").append(dev.manufacturerName)
-                .append(" interfaces=").append(dev.interfaceCount)
-                .append(" permission=").append(manager.hasPermission(dev)).append('\n')
-            for (i in 0 until dev.interfaceCount) {
-                val intf = dev.getInterface(i)
-                out.append("IF").append(i).append(" alt=").append(intf.alternateSetting)
-                    .append(" class=").append(intf.interfaceClass)
-                    .append(" sub=").append(intf.interfaceSubclass)
-                    .append(" proto=").append(intf.interfaceProtocol)
-                    .append(" eps=").append(intf.endpointCount).append('\n')
-                for (j in 0 until intf.endpointCount) {
-                    val ep = intf.getEndpoint(j)
-                    out.append("  EP addr=0x").append("%02X".format(ep.address))
-                        .append(" dir=").append(ep.direction).append(" type=").append(ep.type)
-                        .append(" maxPacket=").append(ep.maxPacketSize)
-                        .append(" interval=").append(ep.interval).append('\n')
+            out.append("RESULT: DSP3 FFFF:0737 NOT FOUND by USB HOST\\n")
+            return out.toString()
+        }
+        val hasPermission = manager.hasPermission(dev)
+        out.append("DEVICE: ").append(dev.deviceName)
+            .append(" VID:PID=").append("%04X:%04X".format(dev.vendorId, dev.productId))
+            .append(" product=").append(dev.productName)
+            .append(" manufacturer=").append(dev.manufacturerName)
+            .append(" interfaces=").append(dev.interfaceCount)
+            .append(" permission=").append(hasPermission).append('\\n')
+        if (!hasPermission) {
+            out.append("STOP: grant Android USB permission, then run diagnostic again.\\n")
+            return out.toString()
+        }
+
+        val key = Pair(0xffff, 0x0737)
+        val conn = usbConnections[key] ?: manager.openDevice(dev)
+        if (conn == null) {
+            out.append("USB CONNECTION: openDevice FAILED\\n")
+            return out.toString()
+        }
+        out.append("USB CONNECTION: openDevice OK fd=").append(conn.fileDescriptor).append('\\n')
+
+        out.append("\\n[1] USB INTERFACE INVENTORY\\n")
+        for (i in 0 until dev.interfaceCount) {
+            val intf = dev.getInterface(i)
+            val cls = when (intf.interfaceClass) {
+                0x02 -> "CDC_COMM"
+                0x0A -> "CDC_DATA"
+                0x01 -> "USB_AUDIO"
+                else -> "CLASS_" + intf.interfaceClass
+            }
+            out.append("IF index=").append(i).append(" id=").append(intf.id)
+                .append(" alt=").append(intf.alternateSetting)
+                .append(" class=").append(intf.interfaceClass).append("(").append(cls).append(")")
+                .append(" sub=").append(intf.interfaceSubclass)
+                .append(" proto=").append(intf.interfaceProtocol)
+                .append(" endpoints=").append(intf.endpointCount).append('\\n')
+            for (j in 0 until intf.endpointCount) {
+                val ep = intf.getEndpoint(j)
+                val dir = if (ep.direction == android.hardware.usb.UsbConstants.USB_DIR_IN) "IN" else "OUT"
+                val type = when (ep.type) {
+                    android.hardware.usb.UsbConstants.USB_ENDPOINT_XFER_CONTROL -> "CONTROL"
+                    android.hardware.usb.UsbConstants.USB_ENDPOINT_XFER_ISOC -> "ISOCHRONOUS"
+                    android.hardware.usb.UsbConstants.USB_ENDPOINT_XFER_BULK -> "BULK"
+                    android.hardware.usb.UsbConstants.USB_ENDPOINT_XFER_INT -> "INTERRUPT"
+                    else -> "UNKNOWN"
                 }
+                out.append("  EP addr=0x").append("%02X".format(ep.address))
+                    .append(" ").append(dir).append(" ").append(type)
+                    .append(" maxPacket=").append(ep.maxPacketSize)
+                    .append(" interval=").append(ep.interval).append('\\n')
             }
         }
-        // Read the active USB configuration descriptor directly. This exposes alternate settings and USB Audio class descriptors.
-        if (dev != null && manager.hasPermission(dev)) {
-            val conn = usbConnections[Pair(0xffff, 0x0737)] ?: manager.openDevice(dev)
-            if (conn != null) {
-                try {
-                    val header = ByteArray(9)
-                    val headerLen = conn.controlTransfer(0x80, 6, 0x0200, 0, header, header.size, 1000)
-                    if (headerLen >= 9) {
-                        val total = (header[2].toInt() and 0xff) or
-                            ((header[3].toInt() and 0xff) shl 8)
-                        val size = total.coerceIn(9, 4096)
-                        val raw = ByteArray(size)
-                        val got = conn.controlTransfer(0x80, 6, 0x0200, 0, raw, size, 1500)
-                        out.append("USB CONFIG DESCRIPTOR: read=").append(got)
-                            .append(" total=").append(total).append('\n')
-                        if (got > 0) {
-                            var offset = 0
-                            var currentIf = -1
-                            var currentAlt = -1
-                            while (offset + 2 <= got) {
-                                val len = raw[offset].toInt() and 0xff
-                                val type = raw[offset + 1].toInt() and 0xff
-                                if (len < 2 || offset + len > got) break
-                                when (type) {
-                                    0x04 -> if (len >= 9) {
-                                        currentIf = raw[offset + 2].toInt() and 0xff
-                                        currentAlt = raw[offset + 3].toInt() and 0xff
-                                        out.append("DESC IF=").append(currentIf)
-                                            .append(" ALT=").append(currentAlt)
-                                            .append(" class=").append(raw[offset + 5].toInt() and 0xff)
-                                            .append(" sub=").append(raw[offset + 6].toInt() and 0xff)
-                                            .append(" proto=").append(raw[offset + 7].toInt() and 0xff)
-                                            .append(" endpoints=").append(raw[offset + 4].toInt() and 0xff)
-                                            .append('\n')
-                                    }
-                                    0x05 -> if (len >= 7) {
-                                        val addr = raw[offset + 2].toInt() and 0xff
-                                        val attr = raw[offset + 3].toInt() and 0xff
-                                        val packet = (raw[offset + 4].toInt() and 0xff) or
-                                            ((raw[offset + 5].toInt() and 0xff) shl 8)
-                                        out.append(" DESC EP IF=").append(currentIf)
-                                            .append(" ALT=").append(currentAlt)
-                                            .append(" addr=0x").append("%02X".format(addr))
-                                            .append(" attr=0x").append("%02X".format(attr))
-                                            .append(" maxPacket=").append(packet)
-                                            .append(" interval=").append(raw[offset + 6].toInt() and 0xff)
-                                            .append('\n')
-                                    }
-                                    0x24, 0x25 -> {
-                                        out.append(" DESC CS type=0x").append("%02X".format(type))
-                                            .append(" IF=").append(currentIf)
-                                            .append(" ALT=").append(currentAlt)
-                                            .append(" subtype=0x")
-                                            .append(if (len > 2) "%02X".format(raw[offset + 2].toInt() and 0xff) else "--")
-                                            .append(" bytes=").append((0 until len).joinToString(" ") {
-                                                "%02X".format(raw[offset + it].toInt() and 0xff)
-                                            }).append('\n')
-                                    }
+
+        out.append("\\n[2] RAW CONFIGURATION DESCRIPTORS\\n")
+        try {
+            val header = ByteArray(9)
+            val headerLen = conn.controlTransfer(0x80, 6, 0x0200, 0, header, header.size, 1000)
+            if (headerLen >= 9) {
+                val total = (header[2].toInt() and 0xff) or ((header[3].toInt() and 0xff) shl 8)
+                val size = total.coerceIn(9, 8192)
+                val raw = ByteArray(size)
+                val got = conn.controlTransfer(0x80, 6, 0x0200, 0, raw, size, 1500)
+                out.append("CONFIG descriptor bytes=").append(got).append(" declared=").append(total).append('\\n')
+                if (got > 0) {
+                    var offset = 0
+                    var currentIf = -1
+                    var currentAlt = -1
+                    while (offset + 2 <= got) {
+                        val len = raw[offset].toInt() and 0xff
+                        val type = raw[offset + 1].toInt() and 0xff
+                        if (len < 2 || offset + len > got) {
+                            out.append("Descriptor parse stopped at offset=").append(offset).append(" len=").append(len).append('\\n')
+                            break
+                        }
+                        when (type) {
+                            0x04 -> if (len >= 9) {
+                                currentIf = raw[offset + 2].toInt() and 0xff
+                                currentAlt = raw[offset + 3].toInt() and 0xff
+                                out.append("IF_DESC number=").append(currentIf)
+                                    .append(" alt=").append(currentAlt)
+                                    .append(" class=").append(raw[offset + 5].toInt() and 0xff)
+                                    .append(" subclass=").append(raw[offset + 6].toInt() and 0xff)
+                                    .append(" protocol=").append(raw[offset + 7].toInt() and 0xff)
+                                    .append(" endpoints=").append(raw[offset + 4].toInt() and 0xff).append('\\n')
+                            }
+                            0x05 -> if (len >= 7) {
+                                val addr = raw[offset + 2].toInt() and 0xff
+                                val attr = raw[offset + 3].toInt() and 0xff
+                                val packet = (raw[offset + 4].toInt() and 0xff) or
+                                    ((raw[offset + 5].toInt() and 0xff) shl 8)
+                                val transfer = when (attr and 0x03) {
+                                    0 -> "CONTROL"; 1 -> "ISO"; 2 -> "BULK"; else -> "INTERRUPT"
                                 }
-                                offset += len
+                                out.append("EP_DESC IF=").append(currentIf).append(" alt=").append(currentAlt)
+                                    .append(" addr=0x").append("%02X".format(addr))
+                                    .append(" type=").append(transfer)
+                                    .append(" maxPacketRaw=").append(packet)
+                                    .append(" interval=").append(raw[offset + 6].toInt() and 0xff).append('\\n')
+                            }
+                            0x24, 0x25 -> {
+                                out.append("AUDIO_CLASS_DESC type=0x").append("%02X".format(type))
+                                    .append(" IF=").append(currentIf).append(" alt=").append(currentAlt)
+                                    .append(" bytes=").append((0 until len).joinToString(" ") {
+                                        "%02X".format(raw[offset + it].toInt() and 0xff)
+                                    }).append('\\n')
                             }
                         }
-                    } else {
-                        out.append("USB CONFIG DESCRIPTOR read failed: ").append(headerLen).append('\n')
+                        offset += len
                     }
-                } catch (e: Exception) {
-                    out.append("USB CONFIG DESCRIPTOR error: ").append(e.message).append('\n')
                 }
             } else {
-                out.append("USB CONFIG DESCRIPTOR: no open USB connection\n")
+                out.append("CONFIG descriptor read FAILED code=").append(headerLen).append('\\n')
+            }
+        } catch (e: Exception) {
+            out.append("CONFIG descriptor exception: ").append(e.javaClass.simpleName)
+                .append(": ").append(e.message).append('\\n')
+        }
+
+        out.append("\\n[3] INTERFACE OWNERSHIP TEST\\n")
+        for (i in 0 until dev.interfaceCount) {
+            val intf = dev.getInterface(i)
+            if (intf.interfaceClass == 0x01) {
+                out.append("IF").append(intf.id).append(": SKIPPED (USB Audio framework may own this path)\\n")
+                continue
+            }
+            var claimed = false
+            try {
+                claimed = conn.claimInterface(intf, true)
+                out.append("IF").append(intf.id).append(": claim=").append(claimed)
+                if (claimed) {
+                    conn.releaseInterface(intf)
+                    out.append(" release=OK")
+                }
+                out.append('\\n')
+            } catch (e: Exception) {
+                out.append("IF").append(intf.id).append(": claim EXCEPTION ")
+                    .append(e.javaClass.simpleName).append(": ").append(e.message).append('\\n')
+                if (claimed) try { conn.releaseInterface(intf) } catch (_: Exception) {}
             }
         }
-        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val inputs = am.getDevices(AudioManager.GET_DEVICES_INPUTS)
-        out.append("ANDROID AUDIO INPUTS: ").append(inputs.size).append('\n')
-        for (d in inputs) {
-            out.append("AUDIO id=").append(d.id).append(" name=").append(d.productName)
-                .append(" type=").append(d.type)
-                .append(" rates=").append(d.sampleRates.joinToString(","))
-                .append(" channels=").append(d.channelCounts.joinToString(","))
-                .append(" encodings=").append(d.encodings.joinToString(",")).append('\n')
+
+        out.append("\\n[4] CAT READ-ONLY TEST\\n")
+        fun readCatReply(input: android.hardware.usb.UsbEndpoint): String {
+            val bytes = ByteArray(256)
+            val reply = StringBuilder()
+            val deadline = android.os.SystemClock.elapsedRealtime() + 700
+            while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                val n = conn.bulkTransfer(input, bytes, bytes.size, 120)
+                if (n > 0) {
+                    reply.append(String(bytes, 0, n, Charsets.US_ASCII))
+                    if (reply.contains(";")) break
+                }
+            }
+            return reply.toString().take(128)
         }
+        if (dev.interfaceCount > 1) {
+            val control = dev.getInterface(0)
+            val data = dev.getInterface(1)
+            val input = (0 until data.endpointCount).map { data.getEndpoint(it) }
+                .firstOrNull { it.type == android.hardware.usb.UsbConstants.USB_ENDPOINT_XFER_BULK &&
+                    it.direction == android.hardware.usb.UsbConstants.USB_DIR_IN }
+            val output = (0 until data.endpointCount).map { data.getEndpoint(it) }
+                .firstOrNull { it.type == android.hardware.usb.UsbConstants.USB_ENDPOINT_XFER_BULK &&
+                    it.direction == android.hardware.usb.UsbConstants.USB_DIR_OUT }
+            if (control.interfaceClass == 0x02 && data.interfaceClass == 0x0A && input != null && output != null) {
+                var c = false
+                var d = false
+                try {
+                    c = conn.claimInterface(control, true)
+                    d = c && conn.claimInterface(data, true)
+                    out.append("CDC claim control=").append(c).append(" data=").append(d).append('\\n')
+                    if (c && d) {
+                        for (baud in intArrayOf(19200, 115200)) {
+                            val coding = byteArrayOf(
+                                (baud and 0xff).toByte(), ((baud shr 8) and 0xff).toByte(),
+                                ((baud shr 16) and 0xff).toByte(), ((baud shr 24) and 0xff).toByte(),
+                                0, 0, 8
+                            )
+                            val set = conn.controlTransfer(0x21, 0x20, 0, control.id, coding, coding.size, 1000)
+                            conn.controlTransfer(0x21, 0x22, 3, control.id, null, 0, 500)
+                            out.append("CAT ").append(baud).append(" 8N1 lineCoding=").append(set)
+                            val drain = ByteArray(128)
+                            repeat(3) { conn.bulkTransfer(input, drain, drain.size, 30) }
+                            val idCommand = "ID;".toByteArray(Charsets.US_ASCII)
+                            val idWrite = conn.bulkTransfer(output, idCommand, idCommand.size, 500)
+                            val idReply = if (idWrite == idCommand.size) readCatReply(input) else ""
+                            out.append(" ID tx=").append(idWrite).append(" rx='").append(idReply.trim()).append("'")
+                            repeat(3) { conn.bulkTransfer(input, drain, drain.size, 30) }
+                            val faCommand = "FA;".toByteArray(Charsets.US_ASCII)
+                            val faWrite = conn.bulkTransfer(output, faCommand, faCommand.size, 500)
+                            val faReply = if (faWrite == faCommand.size) readCatReply(input) else ""
+                            out.append(" FA tx=").append(faWrite).append(" rx='").append(faReply.trim()).append("'\\n")
+                        }
+                        val restore = byteArrayOf(0x00, 0xC2.toByte(), 0x01, 0x00, 0, 0, 8)
+                        conn.controlTransfer(0x21, 0x20, 0, control.id, restore, restore.size, 1000)
+                    }
+                } catch (e: Exception) {
+                    out.append("CAT exception: ").append(e.javaClass.simpleName).append(": ").append(e.message).append('\\n')
+                } finally {
+                    if (d) try { conn.releaseInterface(data) } catch (_: Exception) {}
+                    if (c) try { conn.releaseInterface(control) } catch (_: Exception) {}
+                }
+            } else {
+                out.append("CAT layout not matching CDC IF0/IF1 or bulk endpoints missing\\n")
+            }
+        } else {
+            out.append("CAT interfaces missing\\n")
+        }
+
+        out.append("\\n[5] ANDROID USB AUDIO INPUT / CAPTURE TEST\\n")
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val audioInputs = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
+        out.append("Android input devices=").append(audioInputs.size).append('\\n')
+        val candidates = audioInputs.filter {
+            it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+        }
+        if (candidates.isEmpty()) out.append("NO USB AUDIO INPUT exposed by Android AudioManager\\n")
+        for (audio in candidates) {
+            out.append("AUDIO id=").append(audio.id).append(" name='").append(audio.productName)
+                .append("' type=").append(audio.type)
+                .append(" rates=").append(audio.sampleRates.joinToString(","))
+                .append(" channels=").append(audio.channelCounts.joinToString(","))
+                .append(" encodings=").append(audio.encodings.joinToString(",")).append('\\n')
+            val rates = (if (audio.sampleRates.isNotEmpty()) audio.sampleRates.toList()
+                else listOf(48000, 96000, 192000)).filter { it in listOf(44100, 48000, 96000, 192000) }.distinct()
+            val channelCounts = (if (audio.channelCounts.isNotEmpty()) audio.channelCounts.toList()
+                else listOf(1, 2)).filter { it == 1 || it == 2 }.distinct()
+            var attempts = 0
+            for (rate in rates) for (channels in channelCounts) {
+                if (attempts >= 8) break
+                attempts++
+                val mask = if (channels == 1) AudioFormat.CHANNEL_IN_MONO else AudioFormat.CHANNEL_IN_STEREO
+                val minBytes = AudioRecord.getMinBufferSize(rate, mask, AudioFormat.ENCODING_PCM_16BIT)
+                if (minBytes <= 0) {
+                    out.append("CAPTURE ").append(rate).append("Hz/").append(channels)
+                        .append("ch PCM16: minBuffer=").append(minBytes).append('\\n')
+                    continue
+                }
+                var record: AudioRecord? = null
+                try {
+                    val format = AudioFormat.Builder().setSampleRate(rate)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(mask).build()
+                    record = AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.UNPROCESSED)
+                        .setAudioFormat(format).setBufferSizeInBytes(maxOf(minBytes * 2, 8192)).build()
+                    val initialized = record.state == AudioRecord.STATE_INITIALIZED
+                    val preferred = initialized && record.setPreferredDevice(audio)
+                    if (!initialized || !preferred) {
+                        out.append("CAPTURE ").append(rate).append("Hz/").append(channels)
+                            .append("ch PCM16: initialized=").append(initialized)
+                            .append(" preferredRoute=").append(preferred).append('\\n')
+                    } else {
+                        record.startRecording()
+                        val buffer = ShortArray(2048)
+                        val read = record.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
+                        val nonZero = if (read > 0) buffer.take(read).count { it.toInt() != 0 } else 0
+                        val routed = record.routedDevice
+                        out.append("CAPTURE ").append(rate).append("Hz/").append(channels)
+                            .append("ch PCM16: read=").append(read)
+                            .append(" nonZero=").append(nonZero)
+                            .append(" state=").append(record.recordingState)
+                            .append(" routedId=").append(routed?.id)
+                            .append(" routedName='").append(routed?.productName).append("'\\n')
+                    }
+                } catch (e: Exception) {
+                    out.append("CAPTURE ").append(rate).append("Hz/").append(channels)
+                        .append("ch EXCEPTION ").append(e.javaClass.simpleName)
+                        .append(": ").append(e.message).append('\\n')
+                } finally {
+                    try {
+                        if (record?.recordingState == AudioRecord.RECORDSTATE_RECORDING) record?.stop()
+                    } catch (_: Exception) {}
+                    try { record?.release() } catch (_: Exception) {}
+                }
+            }
+        }
+
+        out.append("\\n[6] LIMITATIONS / SUMMARY\\n")
+        out.append("USB Host bulkTransfer cannot read ISOCHRONOUS endpoints directly.\\n")
+        out.append("Android capture proves routing/PCM data, not by itself that samples are IQ.\\n")
+        out.append("Descriptor alternate settings + capture profile + CAT replies map the transport.\\n")
+        if (conn !== usbConnections[key]) try { conn.close() } catch (_: Exception) {}
         return out.toString()
     }
 
