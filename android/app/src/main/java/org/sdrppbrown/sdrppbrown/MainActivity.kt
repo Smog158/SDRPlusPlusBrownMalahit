@@ -174,6 +174,78 @@ class MainActivity : NativeActivity(), SensorEventListener {
                 }
             }
         }
+        // Read the active USB configuration descriptor directly. This exposes alternate settings and USB Audio class descriptors.
+        if (dev != null && manager.hasPermission(dev)) {
+            val conn = usbConnections[Pair(0xffff, 0x0737)] ?: manager.openDevice(dev)
+            if (conn != null) {
+                try {
+                    val header = ByteArray(9)
+                    val headerLen = conn.controlTransfer(0x80, 6, 0x0200, 0, header, header.size, 1000)
+                    if (headerLen >= 9) {
+                        val total = (header[2].toInt() and 0xff) or
+                            ((header[3].toInt() and 0xff) shl 8)
+                        val size = total.coerceIn(9, 4096)
+                        val raw = ByteArray(size)
+                        val got = conn.controlTransfer(0x80, 6, 0x0200, 0, raw, size, 1500)
+                        out.append("USB CONFIG DESCRIPTOR: read=").append(got)
+                            .append(" total=").append(total).append('\n')
+                        if (got > 0) {
+                            var offset = 0
+                            var currentIf = -1
+                            var currentAlt = -1
+                            while (offset + 2 <= got) {
+                                val len = raw[offset].toInt() and 0xff
+                                val type = raw[offset + 1].toInt() and 0xff
+                                if (len < 2 || offset + len > got) break
+                                when (type) {
+                                    0x04 -> if (len >= 9) {
+                                        currentIf = raw[offset + 2].toInt() and 0xff
+                                        currentAlt = raw[offset + 3].toInt() and 0xff
+                                        out.append("DESC IF=").append(currentIf)
+                                            .append(" ALT=").append(currentAlt)
+                                            .append(" class=").append(raw[offset + 5].toInt() and 0xff)
+                                            .append(" sub=").append(raw[offset + 6].toInt() and 0xff)
+                                            .append(" proto=").append(raw[offset + 7].toInt() and 0xff)
+                                            .append(" endpoints=").append(raw[offset + 4].toInt() and 0xff)
+                                            .append('\n')
+                                    }
+                                    0x05 -> if (len >= 7) {
+                                        val addr = raw[offset + 2].toInt() and 0xff
+                                        val attr = raw[offset + 3].toInt() and 0xff
+                                        val packet = (raw[offset + 4].toInt() and 0xff) or
+                                            ((raw[offset + 5].toInt() and 0xff) shl 8)
+                                        out.append(" DESC EP IF=").append(currentIf)
+                                            .append(" ALT=").append(currentAlt)
+                                            .append(" addr=0x").append("%02X".format(addr))
+                                            .append(" attr=0x").append("%02X".format(attr))
+                                            .append(" maxPacket=").append(packet)
+                                            .append(" interval=").append(raw[offset + 6].toInt() and 0xff)
+                                            .append('\n')
+                                    }
+                                    0x24, 0x25 -> {
+                                        out.append(" DESC CS type=0x").append("%02X".format(type))
+                                            .append(" IF=").append(currentIf)
+                                            .append(" ALT=").append(currentAlt)
+                                            .append(" subtype=0x")
+                                            .append(if (len > 2) "%02X".format(raw[offset + 2].toInt() and 0xff) else "--")
+                                            .append(" bytes=").append((0 until len).joinToString(" ") {
+                                                "%02X".format(raw[offset + it].toInt() and 0xff)
+                                            }).append('\n')
+                                    }
+                                }
+                                offset += len
+                            }
+                        }
+                    } else {
+                        out.append("USB CONFIG DESCRIPTOR read failed: ").append(headerLen).append('\n')
+                    }
+                } catch (e: Exception) {
+                    out.append("USB CONFIG DESCRIPTOR error: ").append(e.message).append('\n')
+                }
+            } else {
+                out.append("USB CONFIG DESCRIPTOR: no open USB connection\n")
+            }
+        }
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val inputs = am.getDevices(AudioManager.GET_DEVICES_INPUTS)
         out.append("ANDROID AUDIO INPUTS: ").append(inputs.size).append('\n')
