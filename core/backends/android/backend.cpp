@@ -445,6 +445,30 @@ namespace backend {
         return env;
     }
 
+    std::string malachiteUsbDiagnostics() {
+        JavaVM* vm = app->activity->vm;
+        bool attached = false;
+        JNIEnv* env = attachJavaThread(vm, attached);
+        if (!env) return "JNI attach failed";
+        std::string result = "USB diagnostic unavailable";
+        jclass cls = env->GetObjectClass(app->activity->clazz);
+        if (cls) {
+            jmethodID method = env->GetMethodID(cls, "getMalachiteUsbDiagnostics", "()Ljava/lang/String;");
+            if (method) {
+                auto value = static_cast<jstring>(env->CallObjectMethod(app->activity->clazz, method));
+                if (value) {
+                    const char* chars = env->GetStringUTFChars(value, nullptr);
+                    if (chars) { result = chars; env->ReleaseStringUTFChars(value, chars); }
+                    env->DeleteLocalRef(value);
+                }
+            }
+            if (env->ExceptionCheck()) { env->ExceptionClear(); result = "JNI diagnostic call failed"; }
+            env->DeleteLocalRef(cls);
+        }
+        if (attached) vm->DetachCurrentThread();
+        return result;
+    }
+
     int malachiteUsbRefresh() {
         JavaVM* vm = app->activity->vm;
         bool attached = false;
