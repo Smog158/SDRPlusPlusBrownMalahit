@@ -1,12 +1,6 @@
 name: Malachite DSP3 Android build
 
 on:
-  push:
-    branches:
-      - feature/malachite-dsp3-source
-  pull_request:
-    branches:
-      - feature/malachite-dsp3-source
   workflow_dispatch:
 
 permissions:
@@ -53,7 +47,7 @@ jobs:
             export ANDROID_SDK_ROOT=/root/Android
             export PATH=/opt/gradle/gradle-7.3.3/bin:$PATH
             yes | /root/Android/cmdline-tools/bin/sdkmanager --sdk_root=/root/Android --licenses >/dev/null
-            /root/Android/cmdline-tools/bin/sdkmanager --sdk_root=/root/Android               "platforms;android-33" "build-tools;30.0.3"               "ndk;25.2.9519653" "cmake;3.22.1"
+            /root/Android/cmdline-tools/bin/sdkmanager --sdk_root=/root/Android "platforms;android-33" "build-tools;30.0.3" "ndk;25.2.9519653" "cmake;3.22.1"
             cd /root/SDRPlusPlus/android
             gradle -PsdrKitRoot=/sdr-kit --no-daemon --stacktrace assembleDebug
           '
