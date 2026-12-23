@@ -215,7 +215,7 @@ private:
             case 3: return "CAT frequency response";
             case 4: return "IQ open";
             case 5: return "IQ read";
-            case -2: return "USB device/connection missing";
+            case -2: return "Android USB Audio input not enumerated (USB Host device may still be present)";
             case -3: return "USB Audio sample rate unsupported";
             case -5: return "CAT control interface busy";
             case -6: return "CAT data interface busy";
