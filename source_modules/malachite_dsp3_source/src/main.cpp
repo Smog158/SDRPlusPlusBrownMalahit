@@ -88,7 +88,7 @@ private:
         if (SmGui::Button("Inspect USB interfaces")) {
             self->diagnostics = backend::malachiteUsbDiagnostics();
         }
-        ImGui::TextUnformatted("IQ transport: validating USB Audio descriptors; AudioRecord profile is not assumed to be IQ");
+        ImGui::TextUnformatted("Tests USB interfaces, endpoints, CAT at 19200/115200, and Android USB Audio capture.");
         if (!self->diagnostics.empty()) {
             ImGui::Separator();
             ImGui::TextWrapped("%s", self->diagnostics.c_str());
