@@ -414,7 +414,7 @@ class MainActivity : NativeActivity(), SensorEventListener {
                             .append(" nonZero=").append(nonZero)
                             .append(" state=").append(record.recordingState)
                             .append(" routedId=").append(routed?.id)
-                            .append(" routedName='").append(routed?.productName).append("'\\n')
+                            .append(" routedName='").append(routed?.productName).append("'").append('\\n')
                     }
                 } catch (e: Exception) {
                     out.append("CAPTURE ").append(rate).append("Hz/").append(channels)
