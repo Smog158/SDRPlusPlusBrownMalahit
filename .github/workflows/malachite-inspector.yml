@@ -1,0 +1,38 @@
+name: Malachite DSP3 Inspector APK
+on:
+  push:
+    branches:
+      - feature/malachite-dsp3-inspector
+  pull_request:
+    branches:
+      - feature/malachite-dsp3-inspector
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-33" "build-tools;30.0.3"
+      - name: Install Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '7.5.1'
+      - name: Build Inspector APK
+        working-directory: malachite-inspector
+        run: gradle --no-daemon --stacktrace assembleDebug
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Malachite-DSP3-Inspector-debug
+          path: malachite-inspector/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
