@@ -88,7 +88,7 @@ private:
         if (SmGui::Button("Inspect USB interfaces")) {
             self->diagnostics = backend::malachiteUsbDiagnostics();
         }
-        ImGui::TextUnformatted("IQ format: USB Audio, stereo PCM16, 192000 samples/s");
+        ImGui::TextUnformatted("IQ transport: validating USB Audio descriptors; AudioRecord profile is not assumed to be IQ");
         if (!self->diagnostics.empty()) {
             ImGui::Separator();
             ImGui::TextWrapped("%s", self->diagnostics.c_str());
@@ -216,7 +216,7 @@ private:
             case 4: return "IQ open";
             case 5: return "IQ read";
             case -2: return "USB device/connection missing";
-            case -3: return "USB device not enumerated";
+            case -3: return "USB Audio sample rate unsupported";
             case -5: return "CAT control interface busy";
             case -6: return "CAT data interface busy";
             case -7: return "CAT bulk endpoints missing";
