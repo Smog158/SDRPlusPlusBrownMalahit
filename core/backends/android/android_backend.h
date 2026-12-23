@@ -19,7 +19,9 @@ namespace backend {
     int getDeviceFD(int& vid, int& pid, const std::vector<DevVIDPID>& allowedVidPids);
 
     // Malachite DSP3 CAT over its CDC-ACM USB interface.
-    // Returns 0 when ready, 1 when Android permission is requested, -1 when absent.\n    int malachiteUsbRefresh();\n    int malachiteCatOpen(int baudRate);
+    // Returns 0 when ready, 1 when Android permission is requested, -1 when absent.
+    int malachiteUsbRefresh();
+    int malachiteCatOpen(int baudRate);
     int malachiteCatWrite(const uint8_t* data, int length);
     int malachiteCatRead(uint8_t* data, int capacity);
     void malachiteCatClose();
