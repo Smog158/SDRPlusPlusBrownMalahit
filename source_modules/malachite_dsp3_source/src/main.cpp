@@ -85,7 +85,14 @@ private:
             case -1: ImGui::TextUnformatted("USB: Malachite DSP3 not found"); break;
             default: ImGui::TextUnformatted("USB: refresh failed; reconnect receiver and retry"); break;
         }
+        if (SmGui::Button("Inspect USB interfaces")) {
+            self->diagnostics = backend::malachiteUsbDiagnostics();
+        }
         ImGui::TextUnformatted("IQ format: USB Audio, stereo PCM16, 192000 samples/s");
+        if (!self->diagnostics.empty()) {
+            ImGui::Separator();
+            ImGui::TextWrapped("%s", self->diagnostics.c_str());
+        }
     }
 
     static void start(void* ctx) {
@@ -228,6 +235,7 @@ private:
     std::thread workerThread;
     int baudIndex = 1;
     int refreshStatus = -1;
+    std::string diagnostics;
     double frequency = 127263000.0;
     bool enabled = true;
 };
