@@ -60,10 +60,10 @@ private:
 
     static void menuHandler(void* ctx) {
         auto* self = static_cast<MalachiteDSP3SourceModule*>(ctx);
-        if (self->running.load()) {
-            ImGui::TextUnformatted("Malachite DSP3: receiving IQ at 192 kHz");
-        } else {
-            ImGui::TextUnformatted("Malachite DSP3: stopped");
+        ImGui::Text("Malachite DSP3: %s", self->statusText.load());
+        const int error = self->lastError.load();
+        if (error != 0) {
+            ImGui::Text("Start error: %s (%d)", self->errorText(error), error);
         }
 
         SmGui::LeftLabel("CAT baud rate");
@@ -132,41 +132,43 @@ private:
     }
 
     void worker() {
+        lastError.store(0);
+        statusText.store("opening CAT");
         const int baud = baudIndex == 0 ? 19200 : 115200;
         int result = backend::malachiteCatOpen(baud);
         if (result != 0) {
-            flog::error("Malachite DSP3: CAT open failed ({0})", result);
-            running.store(false);
+            fail(1, result, "CAT open");
             backend::malachiteCatClose();
             return;
         }
 
+        statusText.store("checking CAT ID");
         std::string radioId;
         if (!backend::malachiteCatGetId(radioId)) {
-            flog::error("Malachite DSP3: CAT ID query failed; check USB permission and baud rate");
-            running.store(false);
+            fail(2, 0, "CAT ID query (no valid ID response)");
             backend::malachiteCatClose();
             return;
         }
 
+        statusText.store("reading frequency");
         uint64_t radioFrequency = 0;
         if (!backend::malachiteCatGetFrequency(radioFrequency)) {
-            flog::error("Malachite DSP3: CAT frequency query failed");
-            running.store(false);
+            fail(3, 0, "CAT frequency query (no valid FA response)");
             backend::malachiteCatClose();
             return;
         }
 
+        statusText.store("opening USB Audio IQ");
         result = backend::malachiteIqOpen(IQ_SAMPLE_RATE);
         if (result != 0) {
-            flog::error("Malachite DSP3: IQ input open failed ({0}); verify USB Audio profile", result);
-            running.store(false);
+            fail(4, result, "USB Audio IQ open");
             backend::malachiteCatClose();
             return;
         }
 
         frequency = static_cast<double>(radioFrequency);
         core::setInputSampleRate(IQ_SAMPLE_RATE, IQ_SAMPLE_RATE);
+        statusText.store("receiving IQ 192 kHz");
         flog::info("Malachite DSP3 connected: {0}, {1} Hz, CAT {2} baud, IQ {3} samples/s",
                    radioId, radioFrequency, baud, IQ_SAMPLE_RATE);
 
@@ -175,7 +177,7 @@ private:
             const int shortsRead = backend::malachiteIqRead(iq, IQ_READ_SHORTS);
             if (!running.load()) break;
             if (shortsRead < 0) {
-                flog::error("Malachite DSP3: IQ USB audio read failed ({0})", shortsRead);
+                fail(5, shortsRead, "USB Audio IQ read");
                 break;
             }
             if (shortsRead == 0) continue;
@@ -188,14 +190,41 @@ private:
             if (!stream.swap(samples)) break;
         }
         running.store(false);
-        // Wake the DSP consumer if the USB audio endpoint fails or disconnects.
+        if (lastError.load() == 0) statusText.store("stopped");
         stream.stopWriter();
+    }
+
+    void fail(int stage, int code, const char* operation) {
+        lastError.store(code == 0 ? stage : code);
+        statusText.store("failed");
+        flog::error("Malachite DSP3: {0} failed (stage {1}, code {2})", operation, stage, code);
+        running.store(false);
+    }
+
+    static const char* errorText(int code) {
+        switch (code) {
+            case 1: return "CAT open/USB permission";
+            case 2: return "CAT ID response";
+            case 3: return "CAT frequency response";
+            case 4: return "IQ open";
+            case 5: return "IQ read";
+            case -2: return "USB device/connection missing";
+            case -3: return "USB device not enumerated";
+            case -5: return "CAT control interface busy";
+            case -6: return "CAT data interface busy";
+            case -7: return "CAT bulk endpoints missing";
+            case -8: return "CAT line coding rejected";
+            case -11: return "USB Audio route not selected";
+            default: return "see log / Android USB Audio profile";
+        }
     }
 
     std::string name;
     SourceManager::SourceHandler handler{};
     dsp::stream<dsp::complex_t> stream{"Malachite DSP3 IQ"};
     std::atomic<bool> running{false};
+    std::atomic<const char*> statusText{"stopped"};
+    std::atomic<int> lastError{0};
     std::thread workerThread;
     int baudIndex = 1;
     int refreshStatus = -1;
