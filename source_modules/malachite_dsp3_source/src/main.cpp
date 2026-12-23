@@ -76,6 +76,15 @@ private:
             SmGui::Combo("##_malachite_cat_baud", &self->baudIndex, baudItems);
             SmGui::EndDisabled();
         }
+        if (SmGui::Button("Refresh USB")) {
+            self->refreshStatus = backend::malachiteUsbRefresh();
+        }
+        switch (self->refreshStatus) {
+            case 0: ImGui::TextUnformatted("USB: Malachite DSP3 detected and permission ready"); break;
+            case 1: ImGui::TextUnformatted("USB: permission request sent; approve Android dialog"); break;
+            case -1: ImGui::TextUnformatted("USB: Malachite DSP3 not found"); break;
+            default: ImGui::TextUnformatted("USB: refresh failed; reconnect receiver and retry"); break;
+        }
         ImGui::TextUnformatted("IQ format: USB Audio, stereo PCM16, 192000 samples/s");
     }
 
@@ -189,6 +198,7 @@ private:
     std::atomic<bool> running{false};
     std::thread workerThread;
     int baudIndex = 1;
+    int refreshStatus = -1;
     double frequency = 127263000.0;
     bool enabled = true;
 };
