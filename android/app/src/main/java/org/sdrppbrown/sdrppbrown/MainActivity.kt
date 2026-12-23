@@ -141,6 +141,53 @@ class MainActivity : NativeActivity(), SensorEventListener {
     }
 
     @Synchronized
+    fun getMalachiteUsbDiagnostics(): String {
+        val out = StringBuilder()
+        val manager = (getSystemService(USB_SERVICE) as? UsbManager)
+            ?: return "USB manager unavailable"
+        usbManager = manager
+        val devices = manager.deviceList.values
+        out.append("USB HOST devices: ").append(devices.size).append('\\n')
+        val dev = devices.firstOrNull { it.vendorId == 0xffff && it.productId == 0x0737 }
+        if (dev == null) {
+            out.append("DSP3 FFFF:0737 NOT FOUND\\n")
+        } else {
+            out.append("DSP3: ").append(dev.deviceName).append(" VID:PID=")
+                .append("%04X:%04X".format(dev.vendorId, dev.productId))
+                .append(" product=").append(dev.productName)
+                .append(" manufacturer=").append(dev.manufacturerName)
+                .append(" interfaces=").append(dev.interfaceCount)
+                .append(" permission=").append(manager.hasPermission(dev)).append('\\n')
+            for (i in 0 until dev.interfaceCount) {
+                val intf = dev.getInterface(i)
+                out.append("IF").append(i).append(" alt=").append(intf.alternateSetting)
+                    .append(" class=").append(intf.interfaceClass)
+                    .append(" sub=").append(intf.interfaceSubclass)
+                    .append(" proto=").append(intf.interfaceProtocol)
+                    .append(" eps=").append(intf.endpointCount).append('\\n')
+                for (j in 0 until intf.endpointCount) {
+                    val ep = intf.getEndpoint(j)
+                    out.append("  EP addr=0x").append("%02X".format(ep.address))
+                        .append(" dir=").append(ep.direction).append(" type=").append(ep.type)
+                        .append(" maxPacket=").append(ep.maxPacketSize)
+                        .append(" interval=").append(ep.interval).append('\\n')
+                }
+            }
+        }
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val inputs = am.getDevices(AudioManager.GET_DEVICES_INPUTS)
+        out.append("ANDROID AUDIO INPUTS: ").append(inputs.size).append('\\n')
+        for (d in inputs) {
+            out.append("AUDIO id=").append(d.id).append(" name=").append(d.productName)
+                .append(" type=").append(d.type)
+                .append(" rates=").append(d.sampleRates.joinToString(","))
+                .append(" channels=").append(d.channelCounts.joinToString(","))
+                .append(" encodings=").append(d.encodings.joinToString(",")).append('\\n')
+        }
+        return out.toString()
+    }
+
+    @Synchronized
     private fun refreshMalachiteUsbOnUiThread(): Int {
         val manager = (getSystemService(USB_SERVICE) as? UsbManager) ?: return -2
         usbManager = manager
