@@ -26,11 +26,26 @@ class MainActivity : Activity() {
     private lateinit var manager: UsbManager
     private val usbPermission = 4217
     private val audioPermission = 4218
+    private val permissionAction = "com.rc4fe.malachiteinspector.USB_PERMISSION"
+    private var permissionReceiverRegistered = false
+    private val permissionReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == permissionAction) {
+                val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                status.text = if (granted) "USB-разрешение получено. Запустите полную диагностику." else "USB-разрешение не предоставлено."
+                findDevice()
+            }
+        }
+    }
     private var lastReport = "Malachite DSP3 Inspector\n"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         manager = getSystemService(Context.USB_SERVICE) as UsbManager
+        val filter = android.content.IntentFilter(permissionAction)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(permissionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(permissionReceiver, filter)
+        permissionReceiverRegistered = true
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(20, 20, 20, 20)
@@ -69,7 +84,7 @@ class MainActivity : Activity() {
         status.text = if (dsp != null) "DSP3 обнаружен: VID FFFF / PID 0737, интерфейсов: ${dsp.interfaceCount}, разрешение: ${manager.hasPermission(dsp)}"
         else "DSP3 не найден. USB-устройств: ${devices.size}"
         if (dsp != null && !manager.hasPermission(dsp)) {
-            val pi = android.app.PendingIntent.getBroadcast(this, 0, Intent("com.rc4fe.malachiteinspector.USB_PERMISSION"), android.app.PendingIntent.FLAG_MUTABLE)
+            val pi = android.app.PendingIntent.getBroadcast(this, 0, Intent(permissionAction), android.app.PendingIntent.FLAG_MUTABLE)
             manager.requestPermission(dsp, pi)
         }
         return dsp
@@ -163,9 +178,9 @@ class MainActivity : Activity() {
         return out.toString()
     }
 
-    private fun setLineCoding(c:UsbDeviceConnection, baud:Int):Boolean {
+    private fun setLineCoding(c:UsbDeviceConnection, baud:Int, interfaceId:Int):Boolean {
         val data=byteArrayOf((baud and 255).toByte(),((baud shr 8) and 255).toByte(),((baud shr 16) and 255).toByte(),((baud shr 24) and 255).toByte(),0,0,8)
-        return c.controlTransfer(0x21,0x20,0,0,data,7,1000)>=0
+        return c.controlTransfer(0x21,0x20,0,interfaceId,data,7,1000)>=0
     }
 
     private fun runCatTest(d:UsbDevice, c:UsbDeviceConnection):String {
@@ -182,7 +197,7 @@ class MainActivity : Activity() {
             val epIn=(0 until data.endpointCount).map{data.getEndpoint(it)}.firstOrNull{it.direction==UsbConstants.USB_DIR_IN && it.type==UsbConstants.USB_ENDPOINT_XFER_BULK}
             if(epOut==null || epIn==null) return out.append("CDC bulk endpoints not found on IF1\n").toString()
             for(baud in listOf(19200,115200)) {
-                val coding=setLineCoding(c,baud)
+                val coding=setLineCoding(c,baud,comm.id)
                 out.append("baud=$baud setLineCoding=$coding ")
                 for(cmd in listOf("ID;","FA;")) {
                     val bytes=cmd.toByteArray(Charsets.US_ASCII)
@@ -206,7 +221,12 @@ class MainActivity : Activity() {
         if(Build.VERSION.SDK_INT>=23) {
             am.getDevices(AudioManager.GET_DEVICES_INPUTS).forEach { dev ->
                 out.append("id=${dev.id} type=${dev.type} product=${dev.productName}\n")
-                if(Build.VERSION.SDK_INT>=音) { }
+                if(Build.VERSION.SDK_INT>=31) {
+                    dev.audioProfiles.forEach { profile ->
+                        out.append("  profile format=0x%X rates=%s channelMasks=%s\\n".format(
+                            profile.format, profile.sampleRates.contentToString(), profile.channelMasks.contentToString()))
+                    }
+                }
             }
         } else out.append("Audio device enumeration requires API 23+")
         return out.toString()
@@ -244,6 +264,13 @@ class MainActivity : Activity() {
             }
         }
         return out.toString()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (permissionReceiverRegistered) {
+            try { unregisterReceiver(permissionReceiver) } catch (_:Throwable) {}
+        }
     }
 
     private fun saveReport() {
