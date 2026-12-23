@@ -133,6 +133,47 @@ class MainActivity : NativeActivity(), SensorEventListener {
         }
     }
 
+    // Called by the Malachite source's Refresh USB button on the UI thread.
+    @Synchronized
+    fun refreshMalachiteUsb(): Int {
+        val manager = (getSystemService(USB_SERVICE) as? UsbManager) ?: return -2
+        usbManager = manager
+        val dev = manager.deviceList.values.firstOrNull {
+            it.vendorId == 0xffff && it.productId == 0x0737
+        } ?: run {
+            Log.w(TAG, "Malachite DSP3 not present on USB")
+            return -1
+        }
+
+        if (manager.hasPermission(dev)) {
+            rememberUsbDevice(dev)
+            val conn = usbConnections[Pair(0xffff, 0x0737)]
+            return if (conn != null && conn.fileDescriptor >= 0) 0 else -2
+        }
+
+        if (!usbPermissionReceiverRegistered) {
+            val filter = IntentFilter(ACTION_USB_PERMISSION)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(usbReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(usbReceiver, filter)
+            }
+            usbPermissionReceiverRegistered = true
+        }
+        if (!usbPermissionInFlight) {
+            usbPermissionInFlight = true
+            try {
+                manager.requestPermission(dev, makeUsbPermissionIntent())
+            } catch (e: Exception) {
+                usbPermissionInFlight = false
+                Log.e(TAG, "Malachite USB permission request failed", e)
+                return -2
+            }
+        }
+        return 1
+    }
+
     // Native source modules request the descriptor for their own VID/PID.
     @Synchronized
     fun getUsbDeviceFD(vendorId: Int, productId: Int): Int {
