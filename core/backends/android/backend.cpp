@@ -445,6 +445,23 @@ namespace backend {
         return env;
     }
 
+    int malachiteUsbRefresh() {
+        JavaVM* vm = app->activity->vm;
+        bool attached = false;
+        JNIEnv* env = attachJavaThread(vm, attached);
+        if (!env) return -2;
+        int result = -2;
+        jclass cls = env->GetObjectClass(app->activity->clazz);
+        if (cls) {
+            jmethodID method = env->GetMethodID(cls, "refreshMalachiteUsb", "()I");
+            if (method) result = env->CallIntMethod(app->activity->clazz, method);
+            if (env->ExceptionCheck()) { env->ExceptionClear(); result = -2; }
+            env->DeleteLocalRef(cls);
+        }
+        if (attached) vm->DetachCurrentThread();
+        return result;
+    }
+
     int malachiteCatOpen(int baudRate) {
         JavaVM* vm = app->activity->vm;
         bool attached = false;
