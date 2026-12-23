@@ -133,9 +133,15 @@ class MainActivity : NativeActivity(), SensorEventListener {
         }
     }
 
-    // Called by the Malachite source's Refresh USB button on the UI thread.
-    @Synchronized
+    // Native rendering can call this from a non-UI thread. Dispatch all USB
+    // permission/UI work to Android's main thread and report that refresh is pending.
     fun refreshMalachiteUsb(): Int {
+        runOnUiThread { refreshMalachiteUsbOnUiThread() }
+        return 1
+    }
+
+    @Synchronized
+    private fun refreshMalachiteUsbOnUiThread(): Int {
         val manager = (getSystemService(USB_SERVICE) as? UsbManager) ?: return -2
         usbManager = manager
         val dev = manager.deviceList.values.firstOrNull {
