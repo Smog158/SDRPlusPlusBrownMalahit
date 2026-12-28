@@ -213,7 +213,7 @@ class MainActivity : Activity() {
 
     private fun setLineCoding(c:UsbDeviceConnection, baud:Int, interfaceId:Int):Boolean {
         val data=byteArrayOf((baud and 255).toByte(),((baud shr 8) and 255).toByte(),((baud shr 16) and 255).toByte(),((baud shr 24) and 255).toByte(),0,0,8)
-        return c.controlTransfer(0x21,0x20,0,interfaceId,data,7,1000)>=0
+        return c.controlTransfer(0x21,0x20,0,interfaceId,data,7,1000)==7
     }
 
     private fun runCatTest(d:UsbDevice, c:UsbDeviceConnection):String {
@@ -231,7 +231,7 @@ class MainActivity : Activity() {
             if(epOut==null || epIn==null) return out.append("CDC bulk endpoints not found on IF1\n").toString()
             for(baud in listOf(19200,115200)) {
                 val coding=setLineCoding(c,baud,comm.id)
-                out.append("baud=$baud setLineCoding=$coding ")
+                val dtr=c.controlTransfer(0x21,0x22,3,comm.id,null,0,1000)\n                out.append("baud=$baud setLineCoding=$coding DTR_RTS=$dtr ")
                 for(cmd in listOf("ID;","FA;")) {
                     val bytes=cmd.toByteArray(Charsets.US_ASCII)
                     val sent=c.bulkTransfer(epOut,bytes,bytes.size,1000)
@@ -286,7 +286,7 @@ class MainActivity : Activity() {
                     val preferred=rec.setPreferredDevice(dev)
                     rec.startRecording()
                     val data=ShortArray(min.coerceAtMost(4096))
-                    val read=rec.read(data,0,data.size)
+                    var read=0\n                    val deadline=System.currentTimeMillis()+2000\n                    while(read==0 && System.currentTimeMillis()<deadline) {\n                        read=rec.read(data,0,data.size,AudioRecord.READ_NON_BLOCKING)\n                        if(read==0) Thread.sleep(20)\n                    }
                     val nonzero=data.take(if(read>0) read else 0).count{it.toInt()!=0}
                     out.append("  $rate Hz state=${rec.recordingState} read=$read nonZero=$nonzero routed=${rec.routedDevice?.productName}\n")
                     success=true
