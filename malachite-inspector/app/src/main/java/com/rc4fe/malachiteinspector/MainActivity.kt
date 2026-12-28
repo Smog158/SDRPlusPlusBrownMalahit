@@ -300,13 +300,15 @@ class MainActivity : Activity() {
                         read=rec.read(data,0,data.size,AudioRecord.READ_NON_BLOCKING)
                         if(read==0) Thread.sleep(20)
                     }
+                    val channels=rec.channelCount
                     var left=0; var right=0
-                    for(i in 0 until (if(read>0) read else 0)-1 step 2) {
-                        if(data[i].toInt()!=0) left++
-                        if(data[i+1].toInt()!=0) right++
+                    if(channels==2) {
+                        for(i in 0 until (if(read>0) read else 0)-1 step 2) {
+                            if(data[i].toInt()!=0) left++
+                            if(data[i+1].toInt()!=0) right++
+                        }
                     }
                     val routed=rec.routedDevice
-                    val channels=rec.channelCount
                     var identical=0; var pairs=0; var sumL=0.0; var sumR=0.0; var sumLL=0.0; var sumRR=0.0; var sumLR=0.0
                     if(channels==2 && read>1) {
                         for(i in 0 until read-1 step 2) {
