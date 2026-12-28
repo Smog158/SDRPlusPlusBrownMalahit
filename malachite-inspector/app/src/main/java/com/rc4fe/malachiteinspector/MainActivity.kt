@@ -321,12 +321,26 @@ class MainActivity : Activity() {
 
     private fun saveReport() {
         if(lastReport.isBlank()) return
-        try {
-            val dir=getExternalFilesDir(null) ?: filesDir
-            val f=File(dir,"Malachite-DSP3-diagnostic.txt")
-            f.writeText(lastReport)
-            Toast.makeText(this,"Отчёт сохранён: ${f.absolutePath}",Toast.LENGTH_LONG).show()
-        } catch(t:Throwable) { Toast.makeText(this,"Ошибка сохранения: ${t.message}",Toast.LENGTH_LONG).show() }
+        val intent=Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type="text/plain"
+            putExtra(Intent.EXTRA_TITLE,"Malachite-DSP3-diagnostic.txt")
+        }
+        try { startActivityForResult(intent,4219) }
+        catch(t:Throwable) { Toast.makeText(this,"Ошибка экспорта: ${t.message}",Toast.LENGTH_LONG).show() }
+    }
+
+    @Deprecated("Activity result API")
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==4219 && resultCode==Activity.RESULT_OK) {
+            val uri=data?.data ?: return
+            try {
+                contentResolver.openOutputStream(uri)?.use { it.write(lastReport.toByteArray(Charsets.UTF_8)) }
+                    ?: throw java.io.IOException("Output stream unavailable")
+                Toast.makeText(this,"Отчёт сохранён",Toast.LENGTH_LONG).show()
+            } catch(t:Throwable) { Toast.makeText(this,"Ошибка сохранения: ${t.message}",Toast.LENGTH_LONG).show() }
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode:Int, permissions:Array<out String>, grantResults:IntArray) {
