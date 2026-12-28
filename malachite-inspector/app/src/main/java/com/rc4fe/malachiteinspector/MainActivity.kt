@@ -21,6 +21,9 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
+    companion object { init { System.loadLibrary("inspector_usbfs") } }
+    private external fun probeIsoNative(fd:Int, iface:Int, alt:Int, endpoint:Int, packetSize:Int):String
+    @Volatile private var running=false
     private lateinit var report: TextView
     private lateinit var status: TextView
     private lateinit var manager: UsbManager
@@ -91,6 +94,7 @@ class MainActivity : Activity() {
     }
 
     private fun runDiagnostic() {
+        if (running) return
         val device = findDevice()
         if (device == null) {
             report.text = "DSP3 не найден. Подключите приёмник и нажмите «Найти DSP3 / USB»."
@@ -100,6 +104,7 @@ class MainActivity : Activity() {
             report.text = "Ожидается разрешение Android на доступ к USB. После разрешения нажмите «Полная диагностика»."
             return
         }
+        running=true
         status.text = "Диагностика выполняется…"
         report.text = "Сбор USB-дескрипторов, CAT и Audio…"
         thread {
@@ -133,6 +138,16 @@ class MainActivity : Activity() {
                     appendLine()
                     appendLine("=== CAT READ-ONLY TEST ===")
                     appendLine(runCatTest(device, conn))
+                    appendLine()
+                    appendLine("=== NATIVE USBFS ISO IQ PROBE ===")
+                    try {
+                        val target=findIsoTarget(conn)
+                        if(target==null) appendLine("IF7 EP 0x82 ISO alternate setting not found")
+                        else {
+                            appendLine("IF=7 alt=${target.first} EP=0x82 packet=${target.second}")
+                            appendLine(probeIsoNative(conn.fileDescriptor,7,target.first,0x82,target.second))
+                        }
+                    } catch(t:Throwable) { appendLine("Native ISO exception: ${t.javaClass.simpleName}: ${t.message}") }
                     conn.close()
                 } else appendLine("USB openDevice failed")
                 appendLine()
@@ -148,7 +163,7 @@ class MainActivity : Activity() {
                 appendLine("ISO endpoints shown above require a separate supported audio/USB streaming path.")
             }
             lastReport=text
-            runOnUiThread { report.text=text; status.text="Диагностика завершена. Сохраните отчёт." }
+            runOnUiThread { running=false; report.text=text; status.text="Диагностика завершена. Сохраните отчёт." }
         }
     }
 
@@ -176,6 +191,24 @@ class MainActivity : Activity() {
             p+=len
         }
         return out.toString()
+    }
+
+    private fun findIsoTarget(c:UsbDeviceConnection):Pair<Int,Int>? {
+        val b=ByteArray(4096)
+        val n=c.controlTransfer(0x80,0x06,0x0200,0,b,b.size,1500)
+        var p=0; var iface=-1; var alt=-1
+        while(p+2<=n) {
+            val len=b[p].toInt() and 255; val type=b[p+1].toInt() and 255
+            if(len<2 || p+len>n) break
+            if(type==4 && len>=9) { iface=b[p+2].toInt() and 255; alt=b[p+3].toInt() and 255 }
+            if(type==5 && len>=7 && iface==7 && (b[p+2].toInt() and 255)==0x82 && (b[p+3].toInt() and 3)==1) {
+                val raw=(b[p+4].toInt() and 255) or ((b[p+5].toInt() and 255) shl 8)
+                val packet=(raw and 0x7ff)*(1+((raw shr 11) and 3))
+                if(packet>0) return Pair(alt,packet)
+            }
+            p+=len
+        }
+        return null
     }
 
     private fun setLineCoding(c:UsbDeviceConnection, baud:Int, interfaceId:Int):Boolean {
@@ -235,15 +268,14 @@ class MainActivity : Activity() {
     private fun audioCaptureProbe():String {
         val am=getSystemService(Context.AUDIO_SERVICE) as AudioManager
         if(Build.VERSION.SDK_INT<23) return "AudioRecord probe unavailable on this API"
-        val inputs=am.getDevices(AudioManager.GET_DEVICES_INPUTS)
+        val inputs=am.getDevices(AudioManager.GET_DEVICES_INPUTS).filter { it.type==AudioDeviceInfo.TYPE_USB_DEVICE || it.type==AudioDeviceInfo.TYPE_USB_HEADSET }
         if(inputs.isEmpty()) return "No Android audio input devices"
         val out=StringBuilder()
         val rates=listOf(48000,96000,192000)
-        for(dev in inputs.take(3)) {
+        for(dev in inputs) {
             out.append("Input id=${dev.id} product=${dev.productName}\n")
-            var success=false
-            for(rate in rates) {
-                val min=AudioRecord.getMinBufferSize(rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)
+                        for(rate in rates) {
+                val min=AudioRecord.getMinBufferSize(rate,AudioFormat.CHANNEL_IN_STEREO,AudioFormat.ENCODING_PCM_16BIT)
                 if(min<=0) { out.append("  $rate Hz unsupported (minBuffer=$min)\n"); continue }
                 var rec:AudioRecord?=null
                 try {
@@ -251,7 +283,7 @@ class MainActivity : Activity() {
                         .setAudioSource(MediaRecorder.AudioSource.UNPROCESSED)
                         .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
                         .setBufferSizeInBytes(min*2).build()
-                    rec.setPreferredDevice(dev)
+                    val preferred=rec.setPreferredDevice(dev)
                     rec.startRecording()
                     val data=ShortArray(min.coerceAtMost(4096))
                     val read=rec.read(data,0,data.size)
@@ -260,7 +292,7 @@ class MainActivity : Activity() {
                     success=true
                 } catch(t:Throwable) { out.append("  $rate Hz exception=${t.javaClass.simpleName}: ${t.message}\n") }
                 finally { try { rec?.stop() } catch(_:Throwable){}; rec?.release() }
-                if(success) break
+
             }
         }
         return out.toString()
