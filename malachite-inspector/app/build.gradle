@@ -11,12 +11,17 @@ android {
         applicationId 'com.rc4fe.malachiteinspector'
         minSdk 28
         targetSdk 32
+        externalNativeBuild { cmake { cppFlags '-std=c++17' } }
         versionCode 1
         versionName '0.1.0'
     }
 
+    externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
+    ndkVersion '25.2.9519653'
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
     }
 }
+
+dependencies { implementation 'androidx.core:core-ktx:1.9.0' }
