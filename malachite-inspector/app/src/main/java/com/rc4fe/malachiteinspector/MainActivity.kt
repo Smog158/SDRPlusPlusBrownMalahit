@@ -231,13 +231,19 @@ class MainActivity : Activity() {
             if(epOut==null || epIn==null) return out.append("CDC bulk endpoints not found on IF1\n").toString()
             for(baud in listOf(19200,115200)) {
                 val coding=setLineCoding(c,baud,comm.id)
-                val dtr=c.controlTransfer(0x21,0x22,3,comm.id,null,0,1000)\n                out.append("baud=$baud setLineCoding=$coding DTR_RTS=$dtr ")
+                val dtr=c.controlTransfer(0x21,0x22,3,comm.id,null,0,1000)
+                out.append("baud=$baud setLineCoding=$coding DTR_RTS=$dtr ")
                 for(cmd in listOf("ID;","FA;")) {
                     val bytes=cmd.toByteArray(Charsets.US_ASCII)
                     val sent=c.bulkTransfer(epOut,bytes,bytes.size,1000)
                     val buf=ByteArray(128)
-                    val got=c.bulkTransfer(epIn,buf,buf.size,1200)
-                    val rx=if(got>0) String(buf,0,got,Charsets.US_ASCII).replace("\r","\\r").replace("\n","\\n") else "(no data: $got)"
+                    val reply=StringBuilder()
+                    val deadline=System.currentTimeMillis()+1200
+                    while(sent==bytes.size && System.currentTimeMillis()<deadline && !reply.contains(";")) {
+                        val n=c.bulkTransfer(epIn,buf,buf.size,250)
+                        if(n>0) reply.append(String(buf,0,n,Charsets.US_ASCII))
+                    }
+                    val rx=if(reply.isNotEmpty()) reply.toString().replace("\r","\\r").replace("\n","\\n") else "(no data)"
                     out.append("$cmd tx=$sent rx=$rx; ")
                 }
                 out.append("\n")
@@ -256,7 +262,7 @@ class MainActivity : Activity() {
                 out.append("id=${dev.id} type=${dev.type} product=${dev.productName}\n")
                 if(Build.VERSION.SDK_INT>=31) {
                     dev.audioProfiles.forEach { profile ->
-                        out.append("  profile format=0x%X rates=%s channelMasks=%s\\n".format(
+                        out.append("  profile format=0x%X rates=%s channelMasks=%s\n".format(
                             profile.format, profile.sampleRates.contentToString(), profile.channelMasks.contentToString()))
                     }
                 }
@@ -267,32 +273,40 @@ class MainActivity : Activity() {
 
     private fun audioCaptureProbe():String {
         val am=getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        if(Build.VERSION.SDK_INT<23) return "AudioRecord probe unavailable on this API"
-        val inputs=am.getDevices(AudioManager.GET_DEVICES_INPUTS).filter { it.type==AudioDeviceInfo.TYPE_USB_DEVICE || it.type==AudioDeviceInfo.TYPE_USB_HEADSET }
-        if(inputs.isEmpty()) return "No Android audio input devices"
+        val inputs=am.getDevices(AudioManager.GET_DEVICES_INPUTS).filter {
+            it.type==AudioDeviceInfo.TYPE_USB_DEVICE || it.type==AudioDeviceInfo.TYPE_USB_HEADSET
+        }
+        if(inputs.isEmpty()) return "No Android USB audio input devices"
         val out=StringBuilder()
-        val rates=listOf(48000,96000,192000)
         for(dev in inputs) {
             out.append("Input id=${dev.id} product=${dev.productName}\n")
-                        for(rate in rates) {
+            for(rate in listOf(48000,96000,192000)) {
                 val min=AudioRecord.getMinBufferSize(rate,AudioFormat.CHANNEL_IN_STEREO,AudioFormat.ENCODING_PCM_16BIT)
                 if(min<=0) { out.append("  $rate Hz unsupported (minBuffer=$min)\n"); continue }
                 var rec:AudioRecord?=null
                 try {
                     rec=AudioRecord.Builder()
                         .setAudioSource(MediaRecorder.AudioSource.UNPROCESSED)
-                        .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                        .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_IN_STEREO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
                         .setBufferSizeInBytes(min*2).build()
                     val preferred=rec.setPreferredDevice(dev)
                     rec.startRecording()
-                    val data=ShortArray(min.coerceAtMost(4096))
-                    var read=0\n                    val deadline=System.currentTimeMillis()+2000\n                    while(read==0 && System.currentTimeMillis()<deadline) {\n                        read=rec.read(data,0,data.size,AudioRecord.READ_NON_BLOCKING)\n                        if(read==0) Thread.sleep(20)\n                    }
-                    val nonzero=data.take(if(read>0) read else 0).count{it.toInt()!=0}
-                    out.append("  $rate Hz state=${rec.recordingState} read=$read nonZero=$nonzero routed=${rec.routedDevice?.productName}\n")
-                    success=true
+                    val data=ShortArray(min.coerceAtMost(8192))
+                    var read=0
+                    val deadline=System.currentTimeMillis()+2000
+                    while(read==0 && System.currentTimeMillis()<deadline) {
+                        read=rec.read(data,0,data.size,AudioRecord.READ_NON_BLOCKING)
+                        if(read==0) Thread.sleep(20)
+                    }
+                    var left=0; var right=0
+                    for(i in 0 until (if(read>0) read else 0)-1 step 2) {
+                        if(data[i].toInt()!=0) left++
+                        if(data[i+1].toInt()!=0) right++
+                    }
+                    val routed=rec.routedDevice
+                    out.append("  $rate Hz preferred=$preferred state=${rec.recordingState} samples=$read leftNonZero=$left rightNonZero=$right routed=${routed?.id}:${routed?.productName} matches=${routed?.id==dev.id}\n")
                 } catch(t:Throwable) { out.append("  $rate Hz exception=${t.javaClass.simpleName}: ${t.message}\n") }
                 finally { try { rec?.stop() } catch(_:Throwable){}; rec?.release() }
-
             }
         }
         return out.toString()
