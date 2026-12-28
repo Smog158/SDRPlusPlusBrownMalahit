@@ -36,8 +36,12 @@ jobs:
           fi
           echo "Using SDK manager: $SDKMANAGER"
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install "platform-tools" "platforms;android-33" "build-tools;30.0.3"
+          rc=${PIPESTATUS[1]}
+          set -o pipefail
+          test "$rc" -eq 0
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install "platform-tools" "platforms;android-33" "build-tools;30.0.3" "ndk;25.2.9519653" "cmake;3.22.1"
       - name: Install Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
