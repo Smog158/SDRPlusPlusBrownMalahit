@@ -142,10 +142,10 @@ class MainActivity : Activity() {
                     appendLine("=== NATIVE USBFS ISO IQ PROBE ===")
                     try {
                         val target=findIsoTarget(conn)
-                        if(target==null) appendLine("IF7 EP 0x82 ISO alternate setting not found")
+                        if(target==null) appendLine("EP 0x82 ISO alternate setting not found")
                         else {
-                            appendLine("IF=7 alt=${target.first} EP=0x82 packet=${target.second}")
-                            appendLine(probeIsoNative(conn.fileDescriptor,7,target.first,0x82,target.second))
+                            appendLine("IF=${target.iface} alt=${target.alt} EP=0x82 packet=${target.packet}")
+                            appendLine(probeIsoNative(conn.fileDescriptor,target.iface,target.alt,0x82,target.packet))
                         }
                     } catch(t:Throwable) { appendLine("Native ISO exception: ${t.javaClass.simpleName}: ${t.message}") }
                     conn.close()
@@ -186,14 +186,16 @@ class MainActivity : Activity() {
                 val packet=(b[p+4].toInt() and 255) or ((b[p+5].toInt() and 255) shl 8)
                 out.append("  EP 0x%02X %s %s packet=$packet interval=${b[p+6].toInt() and 255}\n".format(addr,if(addr and 0x80!=0)"IN" else "OUT",typ))
             } else if(type==0x24 || type==0x25) {
-                out.append("  Class-specific descriptor type=0x%02X length=$len\n".format(type))
+                out.append("  Class-specific descriptor type=0x%02X length=$len raw=%s\n".format(type,(0 until len).joinToString(" "){ "%02X".format(b[p+it].toInt() and 255) }))
             }
             p+=len
         }
         return out.toString()
     }
 
-    private fun findIsoTarget(c:UsbDeviceConnection):Pair<Int,Int>? {
+    private data class IsoTarget(val iface:Int,val alt:Int,val packet:Int)
+
+    private fun findIsoTarget(c:UsbDeviceConnection):IsoTarget? {
         val b=ByteArray(4096)
         val n=c.controlTransfer(0x80,0x06,0x0200,0,b,b.size,1500)
         var p=0; var iface=-1; var alt=-1
@@ -201,10 +203,10 @@ class MainActivity : Activity() {
             val len=b[p].toInt() and 255; val type=b[p+1].toInt() and 255
             if(len<2 || p+len>n) break
             if(type==4 && len>=9) { iface=b[p+2].toInt() and 255; alt=b[p+3].toInt() and 255 }
-            if(type==5 && len>=7 && iface==7 && (b[p+2].toInt() and 255)==0x82 && (b[p+3].toInt() and 3)==1) {
+            if(type==5 && len>=7 && iface>=0 && (b[p+2].toInt() and 255)==0x82 && (b[p+3].toInt() and 3)==1) {
                 val raw=(b[p+4].toInt() and 255) or ((b[p+5].toInt() and 255) shl 8)
                 val packet=(raw and 0x7ff)*(1+((raw shr 11) and 3))
-                if(packet>0) return Pair(alt,packet)
+                if(packet>0) return IsoTarget(iface,alt,packet)
             }
             p+=len
         }
@@ -304,7 +306,19 @@ class MainActivity : Activity() {
                         if(data[i+1].toInt()!=0) right++
                     }
                     val routed=rec.routedDevice
-                    out.append("  $rate Hz preferred=$preferred state=${rec.recordingState} samples=$read leftNonZero=$left rightNonZero=$right routed=${routed?.id}:${routed?.productName} matches=${routed?.id==dev.id}\n")
+                    val channels=rec.channelCount
+                    var identical=0; var pairs=0; var sumL=0.0; var sumR=0.0; var sumLL=0.0; var sumRR=0.0; var sumLR=0.0
+                    if(channels==2 && read>1) {
+                        for(i in 0 until read-1 step 2) {
+                            val l=data[i].toDouble(); val r=data[i+1].toDouble()
+                            if(l==r) identical++; pairs++; sumL+=l; sumR+=r; sumLL+=l*l; sumRR+=r*r; sumLR+=l*r
+                        }
+                    }
+                    val count=pairs.coerceAtLeast(1)
+                    val cov=sumLR-sumL*sumR/count
+                    val denom=kotlin.math.sqrt((sumLL-sumL*sumL/count)*(sumRR-sumR*sumR/count))
+                    val corr=if(denom>0) "%.6f".format(Locale.US,cov/denom) else "n/a"
+                    out.append("  $rate Hz preferred=$preferred state=${rec.recordingState} channels=$channels samples=$read leftNonZero=$left rightNonZero=$right pairs=$pairs identical=$identical correlation=$corr routed=${routed?.id}:${routed?.productName} matches=${routed?.id==dev.id}\n")
                 } catch(t:Throwable) { out.append("  $rate Hz exception=${t.javaClass.simpleName}: ${t.message}\n") }
                 finally { try { rec?.stop() } catch(_:Throwable){}; rec?.release() }
             }
