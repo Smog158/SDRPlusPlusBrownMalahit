@@ -110,6 +110,7 @@ class MainActivity : Activity() {
         thread {
             val text = buildString {
                 appendLine("MALACHITE DSP3 INSPECTOR")
+                appendLine("Build: RC4FE Inspector v3 - interface-ID discovery")
                 appendLine("Дата: " + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))
                 appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
                 appendLine("Модель: ${Build.MANUFACTURER} ${Build.MODEL}")
@@ -141,9 +142,10 @@ class MainActivity : Activity() {
                     appendLine()
                     appendLine("=== NATIVE USBFS ISO IQ PROBE ===")
                     try {
-                        val target=findIsoTarget(conn)
-                        if(target==null) appendLine("EP 0x82 ISO alternate setting not found")
+                        val target=findIsoTarget(device, conn)
+                        if(target==null) appendLine("EP 0x82 ISO IN target not found in Android interface descriptors or raw configuration descriptor")
                         else {
+                            appendLine("Resolved from Android UsbInterface objects; USB interface ID is used for USBFS, not list index.")
                             appendLine("IF=${target.iface} alt=${target.alt} EP=0x82 packet=${target.packet}")
                             appendLine(probeIsoNative(conn.fileDescriptor,target.iface,target.alt,0x82,target.packet))
                         }
@@ -195,7 +197,22 @@ class MainActivity : Activity() {
 
     private data class IsoTarget(val iface:Int,val alt:Int,val packet:Int)
 
-    private fun findIsoTarget(c:UsbDeviceConnection):IsoTarget? {
+    private fun findIsoTarget(d:UsbDevice, c:UsbDeviceConnection):IsoTarget? {
+        // Prefer Android's parsed UsbInterface objects. Their list index is NOT
+        // the USB bInterfaceNumber; USBFS must receive UsbInterface.id.
+        for (index in 0 until d.interfaceCount) {
+            val intf = d.getInterface(index)
+            for (ei in 0 until intf.endpointCount) {
+                val ep = intf.getEndpoint(ei)
+                if (ep.address == 0x82 &&
+                    ep.direction == UsbConstants.USB_DIR_IN &&
+                    ep.type == UsbConstants.USB_ENDPOINT_XFER_ISOC &&
+                    intf.alternateSetting > 0) {
+                    return IsoTarget(intf.id, intf.alternateSetting, ep.maxPacketSize)
+                }
+            }
+        }
+        // Fallback to the raw configuration descriptor parser.
         val b=ByteArray(4096)
         val n=c.controlTransfer(0x80,0x06,0x0200,0,b,b.size,1500)
         var p=0; var iface=-1; var alt=-1
