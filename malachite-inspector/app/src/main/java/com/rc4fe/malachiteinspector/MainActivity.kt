@@ -110,7 +110,7 @@ class MainActivity : Activity() {
         thread {
             val text = buildString {
                 appendLine("MALACHITE DSP3 INSPECTOR")
-                appendLine("Build: RC4FE Inspector v3 - interface-ID discovery")
+                appendLine("Build: RC4FE Inspector v4 - USBFS claim and IQ statistics")
                 appendLine("Дата: " + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))
                 appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
                 appendLine("Модель: ${Build.MANUFACTURER} ${Build.MODEL}")
@@ -162,7 +162,7 @@ class MainActivity : Activity() {
                 appendLine("=== IMPORTANT LIMITATIONS ===")
                 appendLine("PCM capture with AudioRecord is not proof that the samples are complex IQ.")
                 appendLine("Android UsbDeviceConnection.bulkTransfer does not provide an isochronous transfer API.")
-                appendLine("ISO endpoints shown above require a separate supported audio/USB streaming path.")
+                appendLine("USBFS probe may detach the kernel driver only for the target IQ interface; reconnect receiver if audio disappears.")
             }
             lastReport=text
             runOnUiThread { running=false; report.text=text; status.text="Диагностика завершена. Сохраните отчёт." }
@@ -357,7 +357,7 @@ class MainActivity : Activity() {
         val intent=Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type="text/plain"
-            putExtra(Intent.EXTRA_TITLE,"Malachite-DSP3-diagnostic.txt")
+            putExtra(Intent.EXTRA_TITLE,"Malachite-DSP3-diagnostic4.txt")
         }
         try { startActivityForResult(intent,4219) }
         catch(t:Throwable) { Toast.makeText(this,"Ошибка экспорта: ${t.message}",Toast.LENGTH_LONG).show() }
