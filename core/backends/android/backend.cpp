@@ -778,7 +778,7 @@ namespace backend {
         while (reap < 0 && errno == EINTR);
         if (reap < 0 || completed != urb) {
             std::free(urb);
-            return -5;
+            return -28;
         }
 
         if (transferTimedOut) { std::free(urb); return -27; }
