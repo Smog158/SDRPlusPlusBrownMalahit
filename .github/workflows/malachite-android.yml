@@ -2,6 +2,9 @@ name: Malachite DSP3 Android build
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/malachite-dsp3-inspector
 
 permissions:
   contents: read
