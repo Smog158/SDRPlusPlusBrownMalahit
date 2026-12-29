@@ -24,7 +24,11 @@ Java_com_rc4fe_malachiteinspector_MainActivity_probeIsoNative(
     if(owned<0) { out<<"dup failed errno="<<errno<<" "<<strerror(errno); return finish(); }
     unsigned int ifnum=static_cast<unsigned int>(iface);
     if(ioctl(owned,USBDEVFS_CLAIMINTERFACE,&ifnum)<0) {
-        int e=errno; out<<"CLAIMINTERFACE IF="<<iface<<" errno="<<e<<" "<<strerror(e)<<"; ";\n        usbdevfs_ioctl op{}; op.ifno=iface; op.ioctl_code=USBDEVFS_DISCONNECT;\n        if(e!=EBUSY || ioctl(owned,USBDEVFS_IOCTL,&op)<0) { out<<"disconnect failed errno="<<errno<<" "<<strerror(errno); close(owned); return finish(); }\n        out<<"kernel disconnect succeeded; ";\n        if(ioctl(owned,USBDEVFS_CLAIMINTERFACE,&ifnum)<0) { out<<"retry claim errno="<<errno<<" "<<strerror(errno); op.ioctl_code=USBDEVFS_CONNECT; ioctl(owned,USBDEVFS_IOCTL,&op); close(owned); return finish(); }
+        int e=errno; out<<"CLAIMINTERFACE IF="<<iface<<" errno="<<e<<" "<<strerror(e)<<"; ";
+        usbdevfs_ioctl op{}; op.ifno=iface; op.ioctl_code=USBDEVFS_DISCONNECT;
+        if(e!=EBUSY || ioctl(owned,USBDEVFS_IOCTL,&op)<0) { out<<"disconnect failed errno="<<errno<<" "<<strerror(errno); close(owned); return finish(); }
+        out<<"kernel disconnect succeeded; ";
+        if(ioctl(owned,USBDEVFS_CLAIMINTERFACE,&ifnum)<0) { out<<"retry claim errno="<<errno<<" "<<strerror(errno); op.ioctl_code=USBDEVFS_CONNECT; ioctl(owned,USBDEVFS_IOCTL,&op); close(owned); return finish(); }
     }
     usbdevfs_setinterface setting{};
     setting.interface=ifnum; setting.altsetting=static_cast<unsigned int>(alt);
@@ -61,7 +65,8 @@ Java_com_rc4fe_malachiteinspector_MainActivity_probeIsoNative(
             for(int i=0;i<packets;i++) {
                 auto &p=urb->iso_frame_desc[i];
                 out<<"packet "<<i<<" status="<<p.status<<" bytes="<<p.actual_length<<"; ";
-                if(p.status==0 && p.actual_length>0) { total+=p.actual_length; good++;\n                    for(unsigned j=0;j+3<p.actual_length;j+=4) { auto* b=buffer.data()+i*packetSize+j; double x=(int16_t)(b[0]|b[1]<<8), y=(int16_t)(b[2]|b[3]<<8); si+=x;sq+=y;sii+=x*x;sqq+=y*y;siq+=x*y;samples++; } }
+                if(p.status==0 && p.actual_length>0) { total+=p.actual_length; good++;
+                    for(unsigned j=0;j+3<p.actual_length;j+=4) { auto* b=buffer.data()+i*packetSize+j; double x=(int16_t)(b[0]|b[1]<<8), y=(int16_t)(b[2]|b[3]<<8); si+=x;sq+=y;sii+=x*x;sqq+=y*y;siq+=x*y;samples++; } }
             }
             out<<"URB status="<<urb->status<<" packetsWithData="<<good<<" bytes="<<total;
             if(samples>1) { double vi=sii-si*si/samples,vq=sqq-sq*sq/samples; out<<" samples="<<samples<<" RMS_I="<<sqrt(sii/samples)<<" RMS_Q="<<sqrt(sqq/samples)<<" corr="<<(vi>0&&vq>0?(siq-si*sq/samples)/sqrt(vi*vq):0)<<" (short probe; not IQ verification)"; }
