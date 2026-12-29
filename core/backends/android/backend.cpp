@@ -28,6 +28,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <linux/usbdevice_fs.h>
+#include <sys/ioctl.h>
+#include <poll.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <cerrno>
 
 // Credit to the ImGui android OpenGL3 example for a lot of this code!
 
@@ -635,7 +641,20 @@ namespace backend {
         return malachiteCatGetFrequency(confirmed) && confirmed == frequencyHz;
     }
 
-    int malachiteIqOpen(int sampleRate) {
+    // DSP3 IQ is a USB Audio Class isochronous stream. Android's AudioRecord
+    // path duplicates mono channels on this device; use the USBFS isochronous
+    // endpoint directly, as validated by the RC4FE Inspector v4.
+    struct MalachiteUsbFsState {
+        int fd = -1;
+        unsigned int iface = 5;       // USB interface ID, not descriptor-list index
+        unsigned int endpoint = 0x82; // DSP3 IQ IN
+        bool claimed = false;
+        bool detached = false;
+        std::mutex mutex;
+    };
+    static MalachiteUsbFsState malachiteUsbFs;
+
+    static int malachiteGetUsbFd() {
         JavaVM* vm = app->activity->vm;
         bool attached = false;
         JNIEnv* env = attachJavaThread(vm, attached);
@@ -643,55 +662,144 @@ namespace backend {
         int result = -1;
         jclass cls = env->GetObjectClass(app->activity->clazz);
         if (cls) {
-            jmethodID method = env->GetMethodID(cls, "openMalachiteIq", "(I)I");
-            if (method) result = env->CallIntMethod(app->activity->clazz, method, sampleRate);
+            jmethodID method = env->GetMethodID(cls, "getUsbDeviceFD", "(II)I");
+            if (method) result = env->CallIntMethod(app->activity->clazz, method, 0xffff, 0x0737);
             if (env->ExceptionCheck()) { env->ExceptionClear(); result = -1; }
             env->DeleteLocalRef(cls);
         }
         if (attached) vm->DetachCurrentThread();
         return result;
+    }
+
+    static void malachiteUsbFsCloseLocked() {
+        if (malachiteUsbFs.fd < 0) return;
+        usbdevfs_setinterface setting{};
+        setting.interface = malachiteUsbFs.iface;
+        setting.altsetting = 0;
+        if (malachiteUsbFs.claimed) {
+            ioctl(malachiteUsbFs.fd, USBDEVFS_SETINTERFACE, &setting);
+            ioctl(malachiteUsbFs.fd, USBDEVFS_RELEASEINTERFACE, &malachiteUsbFs.iface);
+        }
+        if (malachiteUsbFs.detached) {
+            usbdevfs_ioctl op{};
+            op.ifno = static_cast<int>(malachiteUsbFs.iface);
+            op.ioctl_code = USBDEVFS_CONNECT;
+            ioctl(malachiteUsbFs.fd, USBDEVFS_IOCTL, &op);
+        }
+        close(malachiteUsbFs.fd);
+        malachiteUsbFs.fd = -1;
+        malachiteUsbFs.claimed = false;
+        malachiteUsbFs.detached = false;
+    }
+
+    int malachiteIqOpen(int sampleRate) {
+        if (sampleRate != 192000) return -1;
+        std::lock_guard<std::mutex> lock(malachiteUsbFs.mutex);
+        malachiteUsbFsCloseLocked();
+
+        const int androidFd = malachiteGetUsbFd();
+        if (androidFd < 0) return -2;
+        const int fd = dup(androidFd);
+        if (fd < 0) return -3;
+        malachiteUsbFs.fd = fd;
+
+        unsigned int iface = malachiteUsbFs.iface;
+        if (ioctl(fd, USBDEVFS_CLAIMINTERFACE, &iface) < 0) {
+            const int claimError = errno;
+            if (claimError != EBUSY) {
+                malachiteUsbFsCloseLocked();
+                return -10;
+            }
+            usbdevfs_ioctl op{};
+            op.ifno = static_cast<int>(iface);
+            op.ioctl_code = USBDEVFS_DISCONNECT;
+            if (ioctl(fd, USBDEVFS_IOCTL, &op) < 0) {
+                malachiteUsbFsCloseLocked();
+                return -11;
+            }
+            malachiteUsbFs.detached = true;
+            if (ioctl(fd, USBDEVFS_CLAIMINTERFACE, &iface) < 0) {
+                malachiteUsbFsCloseLocked();
+                return -12;
+            }
+        }
+        malachiteUsbFs.claimed = true;
+
+        usbdevfs_setinterface setting{};
+        setting.interface = iface;
+        setting.altsetting = 1;
+        if (ioctl(fd, USBDEVFS_SETINTERFACE, &setting) < 0) {
+            malachiteUsbFsCloseLocked();
+            return -13;
+        }
+        flog::info("Malachite DSP3 USBFS IQ opened: IF id=5 alt=1 EP=0x82, 192 kHz");
+        return 0;
     }
 
     int malachiteIqRead(int16_t* samples, int maxShorts) {
         if (!samples || maxShorts < 2 || maxShorts > 16384) return -1;
-        JavaVM* vm = app->activity->vm;
-        bool attached = false;
-        JNIEnv* env = attachJavaThread(vm, attached);
-        if (!env) return -1;
-        int result = -1;
-        jclass cls = env->GetObjectClass(app->activity->clazz);
-        if (cls) {
-            jmethodID method = env->GetMethodID(cls, "readMalachiteIq", "(I)[S");
-            if (method) {
-                auto array = static_cast<jshortArray>(env->CallObjectMethod(app->activity->clazz, method, maxShorts));
-                if (array) {
-                    jsize count = env->GetArrayLength(array);
-                    if (count > maxShorts) count = maxShorts;
-                    if (count > 0) env->GetShortArrayRegion(array, 0, count, reinterpret_cast<jshort*>(samples));
-                    result = static_cast<int>(count);
-                    env->DeleteLocalRef(array);
-                } else result = -1;
-            }
-            if (env->ExceptionCheck()) { env->ExceptionClear(); result = -1; }
-            env->DeleteLocalRef(cls);
+        std::lock_guard<std::mutex> lock(malachiteUsbFs.mutex);
+        if (malachiteUsbFs.fd < 0 || !malachiteUsbFs.claimed) return -2;
+
+        constexpr int packets = 8;
+        constexpr int packetSize = 768;
+        constexpr int transferBytes = packets * packetSize;
+        auto* urb = static_cast<usbdevfs_urb*>(
+            std::calloc(1, sizeof(usbdevfs_urb) + packets * sizeof(usbdevfs_iso_packet_desc)));
+        if (!urb) return -3;
+        std::vector<uint8_t> buffer(transferBytes);
+        urb->type = USBDEVFS_URB_TYPE_ISO;
+        urb->endpoint = static_cast<unsigned char>(malachiteUsbFs.endpoint);
+        urb->flags = USBDEVFS_URB_ISO_ASAP;
+        urb->buffer = buffer.data();
+        urb->buffer_length = transferBytes;
+        urb->number_of_packets = packets;
+        for (int i = 0; i < packets; ++i) urb->iso_frame_desc[i].length = packetSize;
+
+        if (ioctl(malachiteUsbFs.fd, USBDEVFS_SUBMITURB, urb) < 0) {
+            const int e = errno;
+            std::free(urb);
+            return -100 - e;
         }
-        if (attached) vm->DetachCurrentThread();
-        return result;
+
+        pollfd pfd{malachiteUsbFs.fd, POLLOUT, 0};
+        int ready;
+        do { ready = poll(&pfd, 1, 1500); } while (ready < 0 && errno == EINTR);
+        if (ready <= 0) {
+            ioctl(malachiteUsbFs.fd, USBDEVFS_DISCARDURB, urb);
+            // Do not free an URB while the kernel may still own it.
+            do { ready = poll(&pfd, 1, 1000); } while (ready < 0 && errno == EINTR);
+            if (ready <= 0) { std::free(urb); return -4; }
+        }
+
+        void* completed = nullptr;
+        int reap;
+        do { reap = ioctl(malachiteUsbFs.fd, USBDEVFS_REAPURB, &completed); }
+        while (reap < 0 && errno == EINTR);
+        if (reap < 0 || completed != urb) {
+            std::free(urb);
+            return -5;
+        }
+
+        int shortsWritten = 0;
+        for (int p = 0; p < packets && shortsWritten + 1 < maxShorts; ++p) {
+            const auto& desc = urb->iso_frame_desc[p];
+            if (desc.status != 0 || desc.actual_length < 4) continue;
+            const uint8_t* src = buffer.data() + p * packetSize;
+            const int available = static_cast<int>(desc.actual_length) & ~3;
+            for (int offset = 0; offset < available && shortsWritten + 1 < maxShorts; offset += 2) {
+                samples[shortsWritten++] = static_cast<int16_t>(
+                    static_cast<uint16_t>(src[offset]) |
+                    (static_cast<uint16_t>(src[offset + 1]) << 8));
+            }
+        }
+        std::free(urb);
+        return shortsWritten - (shortsWritten % 2);
     }
 
     void malachiteIqClose() {
-        JavaVM* vm = app->activity->vm;
-        bool attached = false;
-        JNIEnv* env = attachJavaThread(vm, attached);
-        if (!env) return;
-        jclass cls = env->GetObjectClass(app->activity->clazz);
-        if (cls) {
-            jmethodID method = env->GetMethodID(cls, "closeMalachiteIq", "()V");
-            if (method) env->CallVoidMethod(app->activity->clazz, method);
-            if (env->ExceptionCheck()) env->ExceptionClear();
-            env->DeleteLocalRef(cls);
-        }
-        if (attached) vm->DetachCurrentThread();
+        std::lock_guard<std::mutex> lock(malachiteUsbFs.mutex);
+        malachiteUsbFsCloseLocked();
     }
 
     // Unfortunately, the native KeyEvent implementation has no getUnicodeChar() function.
