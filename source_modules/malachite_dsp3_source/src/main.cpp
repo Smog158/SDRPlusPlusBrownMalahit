@@ -215,22 +215,23 @@ private:
             case 3: return "CAT frequency response";
             case 4: return "IQ open";
             case 5: return "IQ read";
-            case -2: return "Malachite USB file descriptor unavailable";
-            case -3: return "Could not duplicate USB file descriptor";
-            case -10: return "USBFS could not claim IQ interface";
-            case -11: return "Could not detach Android USB Audio driver";
-            case -12: return "Could not claim IQ interface after driver detach";
-            case -13: return "Could not select IQ alternate setting 1";
-            case -4: return "USBFS isochronous transfer timeout";
-            case -5: return "USBFS isochronous URB reap failed";
             case -5: return "CAT control interface busy";
             case -6: return "CAT data interface busy";
             case -7: return "CAT bulk endpoints missing";
             case -8: return "CAT line coding rejected";
-            default: return "see log / Android USB Audio profile";
+            case -20: return "Malachite USB file descriptor unavailable";
+            case -21: return "Could not duplicate USB file descriptor";
+            case -22: return "USBFS could not claim IQ interface";
+            case -23: return "Could not detach Android USB Audio driver";
+            case -24: return "Could not claim IQ interface after driver detach";
+            case -25: return "Could not select IQ alternate setting 1";
+            case -26: return "USBFS URB allocation failed";
+            case -27: return "USBFS isochronous transfer timeout";
+            case -28: return "USBFS isochronous URB reap failed";
+            case -29: return "No valid IQ isochronous packets received";
+            default: return "see SDR++ log for USBFS/CAT error";
         }
     }
-
     std::string name;
     SourceManager::SourceHandler handler{};
     dsp::stream<dsp::complex_t> stream{"Malachite DSP3 IQ"};
