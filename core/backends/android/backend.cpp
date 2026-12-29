@@ -767,9 +767,8 @@ namespace backend {
         do { ready = poll(&pfd, 1, 1500); } while (ready < 0 && errno == EINTR);
         if (ready <= 0) {
             ioctl(malachiteUsbFs.fd, USBDEVFS_DISCARDURB, urb);
-            // Do not free an URB while the kernel may still own it.
-            do { ready = poll(&pfd, 1, 1000); } while (ready < 0 && errno == EINTR);
-            if (ready <= 0) { std::free(urb); return -4; }
+            // REAPURB is blocking here: keep both URB and its buffer alive
+            // until the kernel confirms that the cancelled transfer is done.
         }
 
         void* completed = nullptr;
