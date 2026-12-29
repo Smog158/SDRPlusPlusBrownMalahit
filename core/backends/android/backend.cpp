@@ -698,9 +698,9 @@ namespace backend {
         malachiteUsbFsCloseLocked();
 
         const int androidFd = malachiteGetUsbFd();
-        if (androidFd < 0) return -2;
+        if (androidFd < 0) return -20;
         const int fd = dup(androidFd);
-        if (fd < 0) return -3;
+        if (fd < 0) return -21;
         malachiteUsbFs.fd = fd;
 
         unsigned int iface = malachiteUsbFs.iface;
@@ -708,19 +708,19 @@ namespace backend {
             const int claimError = errno;
             if (claimError != EBUSY) {
                 malachiteUsbFsCloseLocked();
-                return -10;
+                return -22;
             }
             usbdevfs_ioctl op{};
             op.ifno = static_cast<int>(iface);
             op.ioctl_code = USBDEVFS_DISCONNECT;
             if (ioctl(fd, USBDEVFS_IOCTL, &op) < 0) {
                 malachiteUsbFsCloseLocked();
-                return -11;
+                return -23;
             }
             malachiteUsbFs.detached = true;
             if (ioctl(fd, USBDEVFS_CLAIMINTERFACE, &iface) < 0) {
                 malachiteUsbFsCloseLocked();
-                return -12;
+                return -24;
             }
         }
         malachiteUsbFs.claimed = true;
@@ -730,7 +730,7 @@ namespace backend {
         setting.altsetting = 1;
         if (ioctl(fd, USBDEVFS_SETINTERFACE, &setting) < 0) {
             malachiteUsbFsCloseLocked();
-            return -13;
+            return -25;
         }
         flog::info("Malachite DSP3 USBFS IQ opened: IF id=5 alt=1 EP=0x82, 192 kHz");
         return 0;
@@ -739,14 +739,14 @@ namespace backend {
     int malachiteIqRead(int16_t* samples, int maxShorts) {
         if (!samples || maxShorts < 2 || maxShorts > 16384) return -1;
         std::lock_guard<std::mutex> lock(malachiteUsbFs.mutex);
-        if (malachiteUsbFs.fd < 0 || !malachiteUsbFs.claimed) return -2;
+        if (malachiteUsbFs.fd < 0 || !malachiteUsbFs.claimed) return -20;
 
         constexpr int packets = 8;
         constexpr int packetSize = 768;
         constexpr int transferBytes = packets * packetSize;
         auto* urb = static_cast<usbdevfs_urb*>(
             std::calloc(1, sizeof(usbdevfs_urb) + packets * sizeof(usbdevfs_iso_packet_desc)));
-        if (!urb) return -3;
+        if (!urb) return -26;
         std::vector<uint8_t> buffer(transferBytes);
         urb->type = USBDEVFS_URB_TYPE_ISO;
         urb->endpoint = static_cast<unsigned char>(malachiteUsbFs.endpoint);
@@ -765,7 +765,8 @@ namespace backend {
         pollfd pfd{malachiteUsbFs.fd, POLLOUT, 0};
         int ready;
         do { ready = poll(&pfd, 1, 1500); } while (ready < 0 && errno == EINTR);
-        if (ready <= 0) {
+        const bool transferTimedOut = ready <= 0;
+        if (transferTimedOut) {
             ioctl(malachiteUsbFs.fd, USBDEVFS_DISCARDURB, urb);
             // REAPURB is blocking here: keep both URB and its buffer alive
             // until the kernel confirms that the cancelled transfer is done.
@@ -780,6 +781,8 @@ namespace backend {
             return -5;
         }
 
+        if (transferTimedOut) { std::free(urb); return -27; }
+
         int shortsWritten = 0;
         for (int p = 0; p < packets && shortsWritten + 1 < maxShorts; ++p) {
             const auto& desc = urb->iso_frame_desc[p];
@@ -793,7 +796,8 @@ namespace backend {
             }
         }
         std::free(urb);
-        return shortsWritten - (shortsWritten % 2);
+        const int result = shortsWritten - (shortsWritten % 2);
+        return result > 0 ? result : -29;
     }
 
     void malachiteIqClose() {
