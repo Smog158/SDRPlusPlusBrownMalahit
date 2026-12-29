@@ -88,7 +88,7 @@ private:
         if (SmGui::Button("Inspect USB interfaces")) {
             self->diagnostics = backend::malachiteUsbDiagnostics();
         }
-        ImGui::TextUnformatted("Tests USB interfaces, endpoints, CAT at 19200/115200, and Android USB Audio capture.");
+        ImGui::TextUnformatted("Native USBFS IQ: IF id 5 / alt 1 / EP 0x82, 192 kHz; CAT 19200 or 115200 baud.");
         if (!self->diagnostics.empty()) {
             ImGui::Separator();
             ImGui::TextWrapped("%s", self->diagnostics.c_str());
@@ -99,7 +99,7 @@ private:
         auto* self = static_cast<MalachiteDSP3SourceModule*>(ctx);
         if (self->running.exchange(true)) return;
 
-        // Never open USB/CAT or AudioRecord on SDR++'s GUI thread.
+        // USBFS IQ and CAT are opened by the worker, never on SDR++'s GUI thread.
         if (self->workerThread.joinable()) {
             self->stream.stopWriter();
             backend::malachiteIqClose();
@@ -165,10 +165,10 @@ private:
             return;
         }
 
-        statusText.store("opening USB Audio IQ");
+        statusText.store("opening USBFS IQ");
         result = backend::malachiteIqOpen(IQ_SAMPLE_RATE);
         if (result != 0) {
-            fail(4, result, "USB Audio IQ open");
+            fail(4, result, "USBFS isochronous IQ open");
             backend::malachiteCatClose();
             return;
         }
@@ -184,7 +184,7 @@ private:
             const int shortsRead = backend::malachiteIqRead(iq, IQ_READ_SHORTS);
             if (!running.load()) break;
             if (shortsRead < 0) {
-                fail(5, shortsRead, "USB Audio IQ read");
+                fail(5, shortsRead, "USBFS isochronous IQ read");
                 break;
             }
             if (shortsRead == 0) continue;
@@ -215,13 +215,18 @@ private:
             case 3: return "CAT frequency response";
             case 4: return "IQ open";
             case 5: return "IQ read";
-            case -2: return "Android USB Audio input not enumerated (USB Host device may still be present)";
-            case -3: return "USB Audio sample rate unsupported";
+            case -2: return "Malachite USB file descriptor unavailable";
+            case -3: return "Could not duplicate USB file descriptor";
+            case -10: return "USBFS could not claim IQ interface";
+            case -11: return "Could not detach Android USB Audio driver";
+            case -12: return "Could not claim IQ interface after driver detach";
+            case -13: return "Could not select IQ alternate setting 1";
+            case -4: return "USBFS isochronous transfer timeout";
+            case -5: return "USBFS isochronous URB reap failed";
             case -5: return "CAT control interface busy";
             case -6: return "CAT data interface busy";
             case -7: return "CAT bulk endpoints missing";
             case -8: return "CAT line coding rejected";
-            case -11: return "USB Audio route not selected";
             default: return "see log / Android USB Audio profile";
         }
     }
