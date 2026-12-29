@@ -10,6 +10,7 @@
 #include <string>
 #include <sstream>
 #include <algorithm>
+#include <cmath>
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_rc4fe_malachiteinspector_MainActivity_probeIsoNative(
@@ -23,15 +24,13 @@ Java_com_rc4fe_malachiteinspector_MainActivity_probeIsoNative(
     if(owned<0) { out<<"dup failed errno="<<errno<<" "<<strerror(errno); return finish(); }
     unsigned int ifnum=static_cast<unsigned int>(iface);
     if(ioctl(owned,USBDEVFS_CLAIMINTERFACE,&ifnum)<0) {
-        out<<"CLAIMINTERFACE IF="<<iface<<" failed errno="<<errno<<" "<<strerror(errno)
-           <<". Android USB Audio driver may own the interface; not an IQ success.";
-        close(owned); return finish();
+        int e=errno; out<<"CLAIMINTERFACE IF="<<iface<<" errno="<<e<<" "<<strerror(e)<<"; ";\n        usbdevfs_ioctl op{}; op.ifno=iface; op.ioctl_code=USBDEVFS_DISCONNECT;\n        if(e!=EBUSY || ioctl(owned,USBDEVFS_IOCTL,&op)<0) { out<<"disconnect failed errno="<<errno<<" "<<strerror(errno); close(owned); return finish(); }\n        out<<"kernel disconnect succeeded; ";\n        if(ioctl(owned,USBDEVFS_CLAIMINTERFACE,&ifnum)<0) { out<<"retry claim errno="<<errno<<" "<<strerror(errno); op.ioctl_code=USBDEVFS_CONNECT; ioctl(owned,USBDEVFS_IOCTL,&op); close(owned); return finish(); }
     }
     usbdevfs_setinterface setting{};
     setting.interface=ifnum; setting.altsetting=static_cast<unsigned int>(alt);
     if(ioctl(owned,USBDEVFS_SETINTERFACE,&setting)<0) {
         out<<"SETINTERFACE alt="<<alt<<" failed errno="<<errno<<" "<<strerror(errno);
-        ioctl(owned,USBDEVFS_RELEASEINTERFACE,&ifnum); close(owned); return finish();
+        ioctl(owned,USBDEVFS_RELEASEINTERFACE,&ifnum); { usbdevfs_ioctl op{}; op.ifno=iface; op.ioctl_code=USBDEVFS_CONNECT; ioctl(owned,USBDEVFS_IOCTL,&op); } close(owned); return finish();
     }
     constexpr int packets=8;
     auto* urb=static_cast<usbdevfs_urb*>(calloc(1,sizeof(usbdevfs_urb)+packets*sizeof(usbdevfs_iso_packet_desc)));
@@ -58,14 +57,14 @@ Java_com_rc4fe_malachiteinspector_MainActivity_probeIsoNative(
         if(rc<0) out<<"REAPURB failed errno="<<errno<<" "<<strerror(errno);
         else if(completed!=urb) out<<"Unexpected completed URB";
         else {
-            int total=0, good=0;
+            int total=0, good=0; double si=0,sq=0,sii=0,sqq=0,siq=0; int samples=0;
             for(int i=0;i<packets;i++) {
                 auto &p=urb->iso_frame_desc[i];
                 out<<"packet "<<i<<" status="<<p.status<<" bytes="<<p.actual_length<<"; ";
-                if(p.status==0 && p.actual_length>0) { total+=p.actual_length; good++; }
+                if(p.status==0 && p.actual_length>0) { total+=p.actual_length; good++;\n                    for(unsigned j=0;j+3<p.actual_length;j+=4) { auto* b=buffer.data()+i*packetSize+j; double x=(int16_t)(b[0]|b[1]<<8), y=(int16_t)(b[2]|b[3]<<8); si+=x;sq+=y;sii+=x*x;sqq+=y*y;siq+=x*y;samples++; } }
             }
             out<<"URB status="<<urb->status<<" packetsWithData="<<good<<" bytes="<<total;
-            if(total>0) out<<" (transport data received; IQ format not verified)";
+            if(samples>1) { double vi=sii-si*si/samples,vq=sqq-sq*sq/samples; out<<" samples="<<samples<<" RMS_I="<<sqrt(sii/samples)<<" RMS_Q="<<sqrt(sqq/samples)<<" corr="<<(vi>0&&vq>0?(siq-si*sq/samples)/sqrt(vi*vq):0)<<" (short probe; not IQ verification)"; }
         }
     }
     setting.altsetting=0;
